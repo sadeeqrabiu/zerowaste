@@ -118,10 +118,6 @@ export default function HomePage() {
       {/* ---------- Hero ---------- */}
       <section className="zwe-hero" aria-labelledby="hero-heading">
         <div className="hero-copy">
-          <div className="hero-eyebrow rise">
-            <span className="live-dot" aria-hidden="true" />
-            <span>{openListings.length} live listings across Mauritius</span>
-          </div>
           <h1 id="hero-heading" className="rise rise-1">
             Don&apos;t waste food. <em>Redistribute it.</em>
           </h1>
