@@ -67,14 +67,18 @@ export default function ClientPage() {
 
   return (
     <>
-      <div className="section-header">
+      <header className="page-hero page-hero--dark rise">
         <div>
-          <h1 className="section-title">{session.name} — Client Hub</h1>
+          <span className="page-kicker">Client hub</span>
+          <h1 className="section-title">{session.name}</h1>
           <p className="section-subtitle">
             View nearby surplus alerts sorted by distance and manage your QR pickup passes.
           </p>
         </div>
-      </div>
+        <Link href="/marketplace" className="btn btn-lime btn-lg">
+          Browse marketplace
+        </Link>
+      </header>
 
       <div className="tabs" role="tablist" aria-label="Client sections">
         <button

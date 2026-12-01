@@ -2,7 +2,17 @@
 
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
-import { LogIn, UserPlus, Building2, HeartHandshake, ShieldCheck } from "lucide-react";
+import {
+  UserPlus,
+  Building2,
+  HeartHandshake,
+  ShieldCheck,
+  ChevronRight,
+  Croissant,
+  Home as HomeIcon,
+  Mail,
+  KeyRound,
+} from "lucide-react";
 import { useZwe } from "@/context/ZweContext";
 
 export default function LoginPage() {
@@ -63,129 +73,120 @@ export default function LoginPage() {
     }
   };
 
+  const demoGroups = [
+    {
+      label: "Providers · post surplus & confirm QR",
+      accounts: [
+        { email: "hotel@demo.example", to: "/provider", name: "Demo Beach Hotel", where: "Grand Baie", icon: Building2, tone: "" },
+        { email: "bakery@demo.example", to: "/provider", name: "Demo Bakery", where: "Curepipe", icon: Croissant, tone: "" },
+      ],
+    },
+    {
+      label: "Clients · claim food & get a QR pass",
+      accounts: [
+        { email: "kitchen@demo.example", to: "/client", name: "Demo Community Kitchen", where: "Pamplemousses", icon: HeartHandshake, tone: "role-card-icon--client" },
+        { email: "shelter@demo.example", to: "/client", name: "Demo Shelter", where: "Port Louis", icon: HomeIcon, tone: "role-card-icon--client" },
+      ],
+    },
+    {
+      label: "Administrator · verify accounts",
+      accounts: [
+        { email: "admin@zerowaste.mu", to: "/admin", name: "Platform Admin", where: "admin@zerowaste.mu", icon: ShieldCheck, tone: "role-card-icon--admin" },
+      ],
+    },
+  ];
+
   return (
-    <div className="two-col">
-      {/* Left: Demo Accounts & Email Sign-in */}
-      <section className="panel" aria-labelledby="login-heading">
+    <div className="auth-grid">
+      {/* Left: demo accounts & email sign-in */}
+      <section className="panel rise" aria-labelledby="login-heading">
+        <span className="section-eyebrow">Welcome back</span>
         <h1 id="login-heading" className="section-title" style={{ marginBottom: 6 }}>
-          <LogIn size={22} style={{ verticalAlign: "middle", marginRight: 8 }} aria-hidden="true" />
-          Sign In to Zero Waste Exchange
+          Sign in to Zero Waste Exchange
         </h1>
-        <p className="section-subtitle" style={{ marginBottom: 18 }}>
-          Use a one-tap verified demo account below or enter an approved email.
+        <p className="section-subtitle" style={{ marginBottom: 22 }}>
+          Pick a verified demo account for a one-tap tour, or use an approved email.
         </p>
 
         {loginError && (
-          <div className="alert alert-error" style={{ marginBottom: 14 }}>
+          <div className="alert alert-error" role="alert" style={{ marginBottom: 14 }}>
             {loginError}
           </div>
         )}
 
-        <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 20 }}>
-          <div style={{ fontSize: "0.78rem", fontWeight: 700, color: "var(--zwe-charcoal-500)", textTransform: "uppercase" }}>
-            Providers (Post Surplus &amp; Confirm QR)
+        {demoGroups.map((group) => (
+          <div key={group.label} className="role-group">
+            <div className="role-group-label">{group.label}</div>
+            {group.accounts.map((acc) => {
+              const Icon = acc.icon;
+              return (
+                <button
+                  key={acc.email}
+                  type="button"
+                  className="role-card"
+                  onClick={() => handleLogin(acc.email, acc.to)}
+                >
+                  <span className={`role-card-icon ${acc.tone}`} aria-hidden="true">
+                    <Icon size={20} />
+                  </span>
+                  <span className="role-card-text">
+                    <strong>{acc.name}</strong>
+                    <span>{acc.where}</span>
+                  </span>
+                  <ChevronRight size={18} className="role-card-go" aria-hidden="true" />
+                </button>
+              );
+            })}
           </div>
-          <button
-            type="button"
-            className="btn btn-primary"
-            style={{ justifyContent: "flex-start" }}
-            onClick={() => handleLogin("hotel@demo.example", "/provider")}
-          >
-            <Building2 size={18} aria-hidden="true" />
-            <span>Demo Beach Hotel (Grand Baie)</span>
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            style={{ justifyContent: "flex-start" }}
-            onClick={() => handleLogin("bakery@demo.example", "/provider")}
-          >
-            <Building2 size={18} aria-hidden="true" />
-            <span>Demo Bakery (Curepipe)</span>
-          </button>
+        ))}
 
-          <div style={{ fontSize: "0.78rem", fontWeight: 700, color: "var(--zwe-charcoal-500)", textTransform: "uppercase", marginTop: 6 }}>
-            Clients (Claim Food &amp; Get QR Pass)
-          </div>
-          <button
-            type="button"
-            className="btn btn-primary"
-            style={{ justifyContent: "flex-start" }}
-            onClick={() => handleLogin("kitchen@demo.example", "/client")}
-          >
-            <HeartHandshake size={18} aria-hidden="true" />
-            <span>Demo Community Kitchen (Pamplemousses)</span>
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            style={{ justifyContent: "flex-start" }}
-            onClick={() => handleLogin("shelter@demo.example", "/client")}
-          >
-            <HeartHandshake size={18} aria-hidden="true" />
-            <span>Demo Shelter (Port Louis)</span>
-          </button>
-
-          <div style={{ fontSize: "0.78rem", fontWeight: 700, color: "var(--zwe-charcoal-500)", textTransform: "uppercase", marginTop: 6 }}>
-            Administrator (Verify Accounts)
-          </div>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            style={{ justifyContent: "flex-start" }}
-            onClick={() => handleLogin("admin@zerowaste.mu", "/admin")}
-          >
-            <ShieldCheck size={18} aria-hidden="true" />
-            <span>Platform Admin</span>
-          </button>
-        </div>
+        <div className="divider-text">or sign in with email</div>
 
         <form
           onSubmit={(e) => {
             e.preventDefault();
             handleLogin(email);
           }}
-          style={{
-            borderTop: "1px solid var(--zwe-charcoal-100)",
-            paddingTop: 16,
-            display: "flex",
-            flexDirection: "column",
-            gap: 10,
-          }}
+          style={{ display: "flex", flexWrap: "wrap", gap: 8 }}
         >
-          <label htmlFor="email-login" className="form-label">
-            Or sign in with account email
+          <label htmlFor="email-login" className="sr-only">
+            Account email
           </label>
-          <div style={{ display: "flex", gap: 8 }}>
+          <div className="input-with-icon" style={{ flex: "1 1 220px" }}>
+            <Mail size={18} aria-hidden="true" />
             <input
               id="email-login"
               type="email"
               className="form-control"
-              placeholder="name@example.org"
+              placeholder="name@organisation.mu"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               required
             />
-            <button type="submit" className="btn btn-primary">
-              Sign In
-            </button>
           </div>
+          <button type="submit" className="btn btn-primary" style={{ minHeight: 46 }}>
+            <KeyRound size={17} aria-hidden="true" />
+            Sign in
+          </button>
         </form>
       </section>
 
-      {/* Right: Registration Form (Saves as PENDING for Admin Verification) */}
-      <section className="panel" aria-labelledby="register-heading">
+      {/* Right: registration (saved as PENDING for admin verification) */}
+      <section className="panel rise rise-2" aria-labelledby="register-heading">
+        <span className="section-eyebrow">New here?</span>
         <h2 id="register-heading" className="section-title" style={{ marginBottom: 6 }}>
-          <UserPlus size={22} style={{ verticalAlign: "middle", marginRight: 8 }} aria-hidden="true" />
-          Register Organisation
+          <UserPlus size={22} style={{ verticalAlign: "-3px", marginRight: 8 }} aria-hidden="true" />
+          Register your organisation
         </h2>
-        <p className="section-subtitle" style={{ marginBottom: 16 }}>
-          New accounts start as <strong>PENDING</strong> and are activated once verified by an Admin.
+        <p className="section-subtitle" style={{ marginBottom: 18 }}>
+          New accounts start as <span className="zwe-chip zwe-chip--pending">Pending</span> and go
+          live once an admin verifies them.
         </p>
 
         {regResult && (
           <div
             className={`alert ${regResult.ok ? "alert-success" : "alert-error"}`}
+            role="status"
             style={{ marginBottom: 14 }}
           >
             {regResult.message}
@@ -194,22 +195,32 @@ export default function LoginPage() {
 
         <form onSubmit={handleRegister} className="form-grid">
           <div className="form-group">
-            <label htmlFor="reg-role" className="form-label">
-              Account Role
-            </label>
-            <select
-              id="reg-role"
-              className="form-control"
-              value={accountType}
-              onChange={(e) => {
-                const v = e.target.value as "PROVIDER" | "CLIENT";
-                setAccountType(v);
-                setSubType(v === "PROVIDER" ? "HOTEL" : "NGO");
-              }}
-            >
-              <option value="CLIENT">Client (NGO, Charity, Shelter, Community Kitchen)</option>
-              <option value="PROVIDER">Provider (Hotel, Restaurant, Bakery, Supermarket)</option>
-            </select>
+            <span className="form-label" id="reg-role-label">
+              I am registering as
+            </span>
+            <div className="segmented" role="group" aria-labelledby="reg-role-label">
+              {([
+                { v: "CLIENT", label: "Client", hint: "NGO, shelter, kitchen", icon: HeartHandshake },
+                { v: "PROVIDER", label: "Provider", hint: "Hotel, bakery, shop", icon: Building2 },
+              ] as const).map((opt) => {
+                const Icon = opt.icon;
+                return (
+                  <button
+                    key={opt.v}
+                    type="button"
+                    aria-pressed={accountType === opt.v}
+                    title={opt.hint}
+                    onClick={() => {
+                      setAccountType(opt.v);
+                      setSubType(opt.v === "PROVIDER" ? "HOTEL" : "NGO");
+                    }}
+                  >
+                    <Icon size={17} aria-hidden="true" />
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <div className="form-group">
@@ -304,7 +315,7 @@ export default function LoginPage() {
           </div>
 
           <button type="submit" className="btn btn-primary btn-block">
-            Submit Registration for Admin Verification
+            Submit for verification
           </button>
         </form>
       </section>

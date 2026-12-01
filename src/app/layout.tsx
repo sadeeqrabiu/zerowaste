@@ -1,4 +1,7 @@
 import type { Metadata, Viewport } from "next";
+// Self-hosted variable fonts: no network needed at build time or on pitch day.
+import "@fontsource-variable/inter";
+import "@fontsource-variable/plus-jakarta-sans";
 import "./globals.css";
 import { ZweProvider } from "@/context/ZweContext";
 import { AppShell } from "@/components/AppShell";
