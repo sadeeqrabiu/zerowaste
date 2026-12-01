@@ -1,0 +1,203 @@
+"use client";
+
+import React, { useMemo, useState } from "react";
+import Link from "next/link";
+import { MapPin, QrCode, BellRing } from "lucide-react";
+import { useZwe } from "@/context/ZweContext";
+import { FoodItem } from "@/types/zwe";
+import { formatMauritiusTime, zweDistanceKm } from "@/lib/geo";
+import { FoodCard } from "@/components/FoodCard";
+import { ClaimModal } from "@/components/ClaimModal";
+import { QrCodeBox } from "@/components/QrCodeBox";
+
+export default function ClientPage() {
+  const { session, loginAsDemo, foodItems, claims, getProviderById, getFoodById } = useZwe();
+  const [tab, setTab] = useState<"claims" | "nearby">("claims");
+  const [selectedFood, setSelectedFood] = useState<FoodItem | null>(null);
+
+  const myClaims = useMemo(() => {
+    if (!session?.client_id) return [];
+    return claims.filter((c) => c.client_id === session.client_id);
+  }, [claims, session]);
+
+  const nearbyListings = useMemo(() => {
+    const lat = session?.latitude ?? -20.1609;
+    const lon = session?.longitude ?? 57.5012;
+    return foodItems
+      .filter((f) => f.status === "AVAILABLE" && f.qty_left_kg > 0)
+      .map((item) => {
+        const provider = getProviderById(item.provider_id);
+        const distanceKm = provider
+          ? zweDistanceKm(lat, lon, provider.latitude, provider.longitude)
+          : 0;
+        return { item, provider, distanceKm };
+      })
+      .sort((a, b) => a.distanceKm - b.distanceKm);
+  }, [foodItems, session, getProviderById]);
+
+  if (!session || session.role !== "CLIENT") {
+    return (
+      <div className="panel" style={{ maxWidth: 560, margin: "24px auto" }}>
+        <h1 className="section-title">Client Portal (NGOs, Shelters, Community Kitchens)</h1>
+        <p className="section-subtitle" style={{ marginBottom: 16 }}>
+          This area requires a verified <strong>CLIENT</strong> account (IS_CLIENT).
+        </p>
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => loginAsDemo("kitchen@demo.example")}
+          >
+            Demo Login: Demo Community Kitchen (Pamplemousses)
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => loginAsDemo("shelter@demo.example")}
+          >
+            Demo Login: Demo Shelter (Port Louis)
+          </button>
+          <Link href="/login" className="btn btn-secondary">
+            Go to Full Login Page
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <div className="section-header">
+        <div>
+          <h1 className="section-title">{session.name} — Client Hub</h1>
+          <p className="section-subtitle">
+            View nearby surplus alerts sorted by distance and manage your QR pickup passes.
+          </p>
+        </div>
+      </div>
+
+      <div className="tabs" role="tablist" aria-label="Client sections">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "claims"}
+          className={`tab-btn ${tab === "claims" ? "active" : ""}`}
+          onClick={() => setTab("claims")}
+        >
+          <QrCode size={17} aria-hidden="true" />
+          My Claims &amp; QR Codes ({myClaims.length})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "nearby"}
+          className={`tab-btn ${tab === "nearby" ? "active" : ""}`}
+          onClick={() => setTab("nearby")}
+        >
+          <BellRing size={17} aria-hidden="true" />
+          Near You Alerts ({nearbyListings.length})
+        </button>
+      </div>
+
+      {/* TAB 1: My Claims & QR Passes (Page 22) */}
+      {tab === "claims" && (
+        <div className="section">
+          {myClaims.length === 0 ? (
+            <div className="panel" style={{ textAlign: "center", padding: 32 }}>
+              <p style={{ margin: "0 0 12px" }}>You have not claimed any surplus food yet.</p>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setTab("nearby")}
+              >
+                Browse Near You Listings
+              </button>
+            </div>
+          ) : (
+            <div className="card-grid">
+              {myClaims.map((claim) => {
+                const food = getFoodById(claim.food_id);
+                const provider = food ? getProviderById(food.provider_id) : undefined;
+                return (
+                  <article key={claim.claim_id} className="panel" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                      <div>
+                        <h2 style={{ margin: 0, fontSize: "1.05rem", color: "var(--zwe-charcoal-900)" }}>
+                          {food?.food_name || `Food #${claim.food_id}`}
+                        </h2>
+                        <div style={{ fontSize: "0.84rem", color: "var(--zwe-charcoal-500)", marginTop: 2 }}>
+                          {provider?.business_name} ·{" "}
+                          <strong>
+                            {claim.qty_kg} {food?.unit === "item" ? "items" : "kg"}
+                          </strong>
+                        </div>
+                      </div>
+                      <span
+                        className={`zwe-chip ${
+                          claim.status === "COLLECTED"
+                            ? "zwe-chip--done"
+                            : claim.status === "RESERVED"
+                            ? "zwe-chip--reserved"
+                            : "zwe-chip--expired"
+                        }`}
+                      >
+                        {claim.status}
+                      </span>
+                    </div>
+
+                    {claim.status === "RESERVED" ? (
+                      <QrCodeBox code={claim.pickup_code} size={185} />
+                    ) : (
+                      <div className="alert alert-success">
+                        Collected on {formatMauritiusTime(claim.collected_at || claim.claimed_at)} (Code:{" "}
+                        <code>{claim.pickup_code}</code>)
+                      </div>
+                    )}
+
+                    {food && (
+                      <div style={{ fontSize: "0.84rem", color: "var(--zwe-charcoal-500)" }}>
+                        <div className="meta-row">
+                          <MapPin size={14} aria-hidden="true" />
+                          <span>{food.pickup_address}</span>
+                        </div>
+                        <div style={{ marginTop: 4 }}>
+                          Deadline: {formatMauritiusTime(food.pickup_deadline)} (MUT)
+                        </div>
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 2: Near You List (Page 21 — Zero-setup notification layer) */}
+      {tab === "nearby" && (
+        <div className="section">
+          <div className="alert alert-success" style={{ marginBottom: 16 }}>
+            <BellRing size={18} aria-hidden="true" />
+            <span>
+              In-app <strong>Near You</strong> alerts: open listings ordered by distance from{" "}
+              <strong>{session.name}</strong>.
+            </span>
+          </div>
+          <div className="card-grid">
+            {nearbyListings.map(({ item, provider, distanceKm }) => (
+              <FoodCard
+                key={item.food_id}
+                item={item}
+                provider={provider}
+                distanceKm={distanceKm}
+                onClaim={setSelectedFood}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
+      <ClaimModal item={selectedFood} onClose={() => setSelectedFood(null)} />
+    </>
+  );
+}

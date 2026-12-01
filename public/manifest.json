@@ -1,0 +1,19 @@
+{
+  "name": "Zero Waste Exchange",
+  "short_name": "ZeroWaste",
+  "description": "Don't Waste Food. Redistribute It. Make Every Meal Count. Surplus food redistribution platform for Mauritius.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#F5F8F6",
+  "theme_color": "#232B30",
+  "categories": ["food", "lifestyle", "utilities"],
+  "icons": [
+    {
+      "src": "/logo.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    }
+  ]
+}
