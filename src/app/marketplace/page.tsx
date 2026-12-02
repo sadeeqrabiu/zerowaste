@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { LocateFixed, Search, Filter } from "lucide-react";
+import { LocateFixed, Search, SlidersHorizontal, SearchX, Store } from "lucide-react";
 import { useZwe } from "@/context/ZweContext";
 import { BusinessType, FoodCategory, FoodItem, ListingType } from "@/types/zwe";
 import { CATEGORY_LABELS, zweDistanceKm } from "@/lib/geo";
@@ -108,78 +108,90 @@ export default function MarketplacePage() {
     return list;
   }, [foodItems, businessType, category, listingType, search, sortBy, userCoords, getProviderById]);
 
+  // Open listings per source, so each chip can show how many it would reveal.
+  const sourceCounts = useMemo(() => {
+    const now = Date.now();
+    const counts: Record<string, number> = { ALL: 0 };
+    for (const f of foodItems) {
+      if (f.status !== "AVAILABLE" || f.qty_left_kg <= 0) continue;
+      if (new Date(f.pickup_deadline).getTime() <= now) continue;
+      const t = getProviderById(f.provider_id)?.business_type || "OTHER";
+      counts[t] = (counts[t] || 0) + 1;
+      counts.ALL += 1;
+    }
+    return counts;
+  }, [foodItems, getProviderById]);
+
+  const filtersActive =
+    search.trim() !== "" || businessType !== "ALL" || category !== "ALL" || listingType !== "ALL";
+
+  const clearFilters = () => {
+    setSearch("");
+    setBusinessType("ALL");
+    setCategory("ALL");
+    setListingType("ALL");
+  };
+
   return (
     <>
-      <div className="section-header">
+      <header className="page-hero rise">
         <div>
-          <h1 className="section-title">Surplus Food Marketplace</h1>
+          <span className="page-kicker">
+            <Store size={14} aria-hidden="true" /> Public marketplace
+          </span>
+          <h1 className="section-title">Surplus food, ready for pickup</h1>
           <p className="section-subtitle">
-            Public open listings across Mauritius. Filter by category, price, or distance.
+            Open listings from verified providers across Mauritius. Filter by source,
+            category or price, or sort by what&apos;s closest to you.
           </p>
         </div>
-        <button
-          type="button"
-          className="btn btn-secondary"
-          onClick={handleUseLocation}
-        >
+        <button type="button" className="btn btn-primary" onClick={handleUseLocation}>
           <LocateFixed size={18} aria-hidden="true" />
-          <span>Use my location</span>
+          <span>{userCoords ? "Location on" : "Use my location"}</span>
         </button>
-      </div>
+      </header>
 
       {locNotice && (
-        <div className="alert alert-success" style={{ marginBottom: 14 }}>
+        <div className="alert alert-success" role="status" style={{ marginBottom: 14 }}>
+          <LocateFixed size={18} aria-hidden="true" />
           {locNotice}
         </div>
       )}
 
+      {/* Source chips */}
+      <div className="chip-scroller" role="group" aria-label="Filter by business source" style={{ marginBottom: 12 }}>
+        {BUSINESS_TYPE_TABS.filter((t) => t.value === "ALL" || sourceCounts[t.value]).map((t) => (
+          <button
+            key={t.value}
+            type="button"
+            className="filter-chip"
+            aria-pressed={businessType === t.value}
+            onClick={() => setBusinessType(t.value)}
+          >
+            {t.label}
+            <span className="filter-chip-count">{sourceCounts[t.value] ?? 0}</span>
+          </button>
+        ))}
+      </div>
+
       {/* Filter Bar */}
       <div className="filter-bar" role="search" aria-label="Filter surplus food listings">
-        <div style={{ flex: "1 1 220px", position: "relative" }}>
+        <div className="input-with-icon" style={{ flex: "1 1 260px" }}>
           <label htmlFor="market-search" className="sr-only">
             Search food or location
           </label>
-          <Search
-            size={17}
-            aria-hidden="true"
-            style={{
-              position: "absolute",
-              left: 12,
-              top: "50%",
-              transform: "translateY(-50%)",
-              color: "var(--zwe-charcoal-500)",
-            }}
-          />
+          <Search size={18} aria-hidden="true" />
           <input
             id="market-search"
             type="search"
             className="form-control"
-            style={{ paddingLeft: 38 }}
             placeholder="Search food, hotel, bakery, area…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
 
-        <div style={{ flex: "0 1 180px" }}>
-          <label htmlFor="market-source" className="sr-only">
-            Filter by business source
-          </label>
-          <select
-            id="market-source"
-            className="form-control"
-            value={businessType}
-            onChange={(e) => setBusinessType(e.target.value as BusinessType | "ALL")}
-          >
-            {BUSINESS_TYPE_TABS.map((t) => (
-              <option key={t.value} value={t.value}>
-                {t.label}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div style={{ flex: "0 1 180px" }}>
+        <div style={{ flex: "0 1 190px" }}>
           <label htmlFor="market-category" className="sr-only">
             Filter by category
           </label>
@@ -189,7 +201,7 @@ export default function MarketplacePage() {
             value={category}
             onChange={(e) => setCategory(e.target.value as FoodCategory | "ALL")}
           >
-            <option value="ALL">All Categories</option>
+            <option value="ALL">All categories</option>
             {Object.entries(CATEGORY_LABELS).map(([k, v]) => (
               <option key={k} value={k}>
                 {v}
@@ -198,7 +210,7 @@ export default function MarketplacePage() {
           </select>
         </div>
 
-        <div style={{ flex: "0 1 160px" }}>
+        <div style={{ flex: "0 1 210px" }}>
           <label htmlFor="market-type" className="sr-only">
             Filter by listing type
           </label>
@@ -208,13 +220,13 @@ export default function MarketplacePage() {
             value={listingType}
             onChange={(e) => setListingType(e.target.value as ListingType | "ALL")}
           >
-            <option value="ALL">Free &amp; Discounted</option>
-            <option value="FREE">Free Only</option>
-            <option value="DISCOUNTED">Discounted Only</option>
+            <option value="ALL">Free &amp; discounted</option>
+            <option value="FREE">Free only</option>
+            <option value="DISCOUNTED">Discounted only</option>
           </select>
         </div>
 
-        <div style={{ flex: "0 1 170px" }}>
+        <div style={{ flex: "0 1 200px" }}>
           <label htmlFor="market-sort" className="sr-only">
             Sort listings
           </label>
@@ -224,47 +236,51 @@ export default function MarketplacePage() {
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as "deadline" | "distance")}
           >
-            <option value="deadline">Sort: Soonest Deadline</option>
+            <option value="deadline">Soonest deadline</option>
             <option value="distance" disabled={!userCoords}>
-              Sort: Nearest Distance
+              Nearest first{userCoords ? "" : " (needs location)"}
             </option>
           </select>
         </div>
       </div>
 
-      {/* Results Count */}
+      {/* Results summary */}
       <div
+        aria-live="polite"
         style={{
-          margin: "16px 0 12px",
-          fontSize: "0.88rem",
+          margin: "18px 0 14px",
+          fontSize: "0.9rem",
           color: "var(--zwe-charcoal-500)",
           display: "flex",
+          flexWrap: "wrap",
           alignItems: "center",
-          gap: 6,
+          justifyContent: "space-between",
+          gap: 8,
         }}
       >
-        <Filter size={15} aria-hidden="true" />
-        <span>
-          Showing <strong>{openListings.length}</strong> open surplus listing
-          {openListings.length === 1 ? "" : "s"}
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+          <SlidersHorizontal size={16} aria-hidden="true" />
+          <span>
+            <strong style={{ color: "var(--zwe-charcoal-900)" }}>{openListings.length}</strong> open listing
+            {openListings.length === 1 ? "" : "s"}
+            {sortBy === "distance" && userCoords ? ", nearest first" : ", soonest deadline first"}
+          </span>
         </span>
+        {filtersActive && (
+          <button type="button" className="btn btn-secondary btn-sm" onClick={clearFilters}>
+            Clear filters
+          </button>
+        )}
       </div>
 
       {openListings.length === 0 ? (
-        <div className="panel" style={{ textAlign: "center", padding: 36 }}>
-          <p style={{ margin: "0 0 12px", fontWeight: 700 }}>
-            No open listings match your filters.
-          </p>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => {
-              setSearch("");
-              setBusinessType("ALL");
-              setCategory("ALL");
-              setListingType("ALL");
-            }}
-          >
+        <div className="empty-state">
+          <span className="empty-state-icon">
+            <SearchX size={28} aria-hidden="true" />
+          </span>
+          <h3>Nothing matches those filters</h3>
+          <p>Try a different category or source. New surplus is posted throughout the day.</p>
+          <button type="button" className="btn btn-primary" onClick={clearFilters}>
             Clear all filters
           </button>
         </div>

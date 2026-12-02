@@ -1,7 +1,9 @@
 "use client";
 
 import React, { useMemo } from "react";
-import { MapPin } from "lucide-react";
+import { MapPin, Building2, Info, CalendarDays, Layers, Leaf, Navigation } from "lucide-react";
+import { ImpactStats } from "@/components/ImpactStats";
+import { CountUp } from "@/components/CountUp";
 import { useZwe } from "@/context/ZweContext";
 import { CATEGORY_LABELS, IMPACT_ASSUMPTIONS } from "@/lib/geo";
 
@@ -58,58 +60,72 @@ export default function ImpactPage() {
 
   const verifiedProviders = providers.filter((p) => p.verification_status === "VERIFIED");
 
+  const formatMonth = (ym: string) => {
+    const [y, m] = ym.split("-").map(Number);
+    return new Date(Date.UTC(y, (m || 1) - 1, 1)).toLocaleDateString("en-GB", {
+      month: "short",
+      year: "numeric",
+      timeZone: "UTC",
+    });
+  };
+
   return (
     <>
-      <div className="section-header">
+      <header className="page-hero page-hero--dark rise">
         <div>
-          <h1 className="section-title">Island Impact Dashboard</h1>
+          <span className="page-kicker">
+            <Leaf size={14} aria-hidden="true" /> Island impact dashboard
+          </span>
+          <h1 className="section-title">
+            <CountUp value={impact.kgDiverted} /> kg of food kept out of landfill
+          </h1>
           <p className="section-subtitle">
-            Real-time sustainability metrics computed strictly from QR-confirmed{" "}
-            <strong>COLLECTED</strong> pickups.
+            Live sustainability metrics computed strictly from QR-confirmed{" "}
+            <strong style={{ color: "var(--zwe-lime)" }}>COLLECTED</strong> pickups.
           </p>
         </div>
-      </div>
+        <span className="zwe-chip zwe-chip--lime" style={{ fontSize: "0.78rem", padding: "6px 12px" }}>
+          <span className="live-dot" aria-hidden="true" style={{ background: "var(--zwe-charcoal-900)" }} />
+          Live
+        </span>
+      </header>
 
-      {/* KPI Counters */}
-      <div className="stats-grid">
-        <div className="zwe-stat">
-          <span className="zwe-stat-value">{impact.kgDiverted} kg</span>
-          <span className="zwe-stat-label">Kilograms diverted</span>
-        </div>
-        <div className="zwe-stat">
-          <span className="zwe-stat-value">{impact.mealsProvided}</span>
-          <span className="zwe-stat-label">Meals provided*</span>
-        </div>
-        <div className="zwe-stat">
-          <span className="zwe-stat-value">{impact.co2eAvoided} kg</span>
-          <span className="zwe-stat-label">CO2e avoided*</span>
-        </div>
-        <div className="zwe-stat">
-          <span className="zwe-stat-value">{impact.collections}</span>
-          <span className="zwe-stat-label">Confirmed collections</span>
-        </div>
-      </div>
+      <ImpactStats
+        impact={impact}
+        labels={{ kg: "Kilograms diverted", collections: "Confirmed collections" }}
+      />
 
       {/* Charts */}
       <div className="section two-col">
         <section className="panel" aria-labelledby="monthly-chart-title">
-          <h2 id="monthly-chart-title" className="section-title" style={{ fontSize: "1.1rem", marginBottom: 14 }}>
-            Monthly Kilograms Diverted
-          </h2>
+          <div className="panel-head">
+            <div>
+              <span className="section-eyebrow">
+                <CalendarDays size={13} aria-hidden="true" style={{ verticalAlign: "-2px", marginRight: 5 }} />
+                Trend
+              </span>
+              <h2 id="monthly-chart-title" className="panel-title">
+                Monthly kilograms diverted
+              </h2>
+            </div>
+          </div>
           {monthlyData.length === 0 ? (
             <p style={{ color: "var(--zwe-charcoal-500)" }}>No confirmed pickups yet.</p>
           ) : (
             <div className="bar-chart">
-              {monthlyData.map((row) => (
+              {monthlyData.map((row, i) => (
                 <div key={row.month} className="bar-row">
                   <div className="bar-row-head">
-                    <span>{row.month}</span>
+                    <span>{formatMonth(row.month)}</span>
                     <strong>{row.kg} kg</strong>
                   </div>
                   <div className="bar-track" aria-hidden="true">
                     <div
                       className="bar-fill"
-                      style={{ width: `${Math.max(8, (row.kg / maxMonthly) * 100)}%` }}
+                      style={{
+                        width: `${Math.max(8, (row.kg / maxMonthly) * 100)}%`,
+                        animationDelay: `${i * 90}ms`,
+                      }}
                     />
                   </div>
                 </div>
@@ -119,14 +135,22 @@ export default function ImpactPage() {
         </section>
 
         <section className="panel" aria-labelledby="category-chart-title">
-          <h2 id="category-chart-title" className="section-title" style={{ fontSize: "1.1rem", marginBottom: 14 }}>
-            Diverted Food by Category
-          </h2>
+          <div className="panel-head">
+            <div>
+              <span className="section-eyebrow">
+                <Layers size={13} aria-hidden="true" style={{ verticalAlign: "-2px", marginRight: 5 }} />
+                Mix
+              </span>
+              <h2 id="category-chart-title" className="panel-title">
+                Diverted food by category
+              </h2>
+            </div>
+          </div>
           {categoryData.length === 0 ? (
             <p style={{ color: "var(--zwe-charcoal-500)" }}>No confirmed pickups yet.</p>
           ) : (
             <div className="bar-chart">
-              {categoryData.map((row) => (
+              {categoryData.map((row, i) => (
                 <div key={row.cat} className="bar-row">
                   <div className="bar-row-head">
                     <span>{row.label}</span>
@@ -135,7 +159,10 @@ export default function ImpactPage() {
                   <div className="bar-track" aria-hidden="true">
                     <div
                       className="bar-fill"
-                      style={{ width: `${Math.max(8, (row.kg / maxCategory) * 100)}%` }}
+                      style={{
+                        width: `${Math.max(8, (row.kg / maxCategory) * 100)}%`,
+                        animationDelay: `${i * 90}ms`,
+                      }}
                     />
                   </div>
                 </div>
@@ -145,19 +172,21 @@ export default function ImpactPage() {
         </section>
       </div>
 
-      {/* Vertical Bar Chart: Amount of CO2e Avoided by Not Wasting Food */}
+      {/* CO2e avoided per category */}
       <section className="section panel" aria-labelledby="co2-chart-title">
-        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "baseline", gap: 8, marginBottom: 16 }}>
+        <div className="panel-head">
           <div>
-            <h2 id="co2-chart-title" className="section-title" style={{ fontSize: "1.15rem" }}>
-              Amount of CO₂e Avoided by Not Wasting Food
+            <span className="section-eyebrow">Climate</span>
+            <h2 id="co2-chart-title" className="panel-title">
+              CO₂e avoided by not wasting food
             </h2>
             <p className="section-subtitle">
-              Estimated greenhouse gas emissions prevented (kg CO₂e) per food category from confirmed pickups.
+              Estimated greenhouse gas emissions prevented per food category, from confirmed
+              pickups.
             </p>
           </div>
-          <span className="zwe-chip zwe-chip--free">
-            Total: {impact.co2eAvoided} kg CO₂e avoided
+          <span className="zwe-chip zwe-chip--free" style={{ fontSize: "0.76rem", padding: "6px 12px" }}>
+            Total {impact.co2eAvoided} kg CO₂e
           </span>
         </div>
 
@@ -169,82 +198,44 @@ export default function ImpactPage() {
             aria-label={`Bar chart of CO2e avoided by category: ${co2eByCategory
               .map((r) => `${r.label} ${r.co2e} kg CO2e`)
               .join(", ")}`}
-            style={{
-              display: "flex",
-              alignItems: "flex-end",
-              justifyContent: "space-around",
-              gap: 12,
-              height: 230,
-              padding: "20px 10px 8px",
-              borderBottom: "2px solid var(--zwe-charcoal-100)",
-              overflowX: "auto",
-            }}
           >
-            {co2eByCategory.map((row) => {
-              const heightPct = Math.max(12, Math.round((row.co2e / maxCo2e) * 100));
-              return (
-                <div
-                  key={row.cat}
-                  style={{
-                    flex: "1 1 70px",
-                    maxWidth: 110,
-                    height: "100%",
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: "center",
-                    justifyContent: "flex-end",
-                    gap: 6,
-                  }}
-                >
-                  <span
-                    style={{
-                      fontSize: "0.82rem",
-                      fontWeight: 800,
-                      color: "var(--zwe-green-700)",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {row.co2e} kg
-                  </span>
+            <div className="vchart">
+              {co2eByCategory.map((row, i) => (
+                <div key={row.cat} className="vchart-col">
+                  <span className="vchart-value">{row.co2e} kg</span>
                   <div
+                    className="vchart-bar"
                     style={{
-                      width: "100%",
-                      maxWidth: 58,
-                      height: `${heightPct}%`,
-                      background:
-                        "linear-gradient(180deg, var(--zwe-green-500) 0%, var(--zwe-green-700) 100%)",
-                      borderRadius: "8px 8px 0 0",
-                      transition: "height 0.35s ease",
-                      boxShadow: "0 2px 8px rgba(30, 123, 75, 0.2)",
+                      height: `${Math.max(10, Math.round((row.co2e / maxCo2e) * 82))}%`,
+                      animationDelay: `${i * 110}ms`,
                     }}
                     title={`${row.label}: ${row.co2e} kg CO2e avoided (${row.kg} kg food)`}
                   />
-                  <span
-                    style={{
-                      fontSize: "0.78rem",
-                      fontWeight: 600,
-                      color: "var(--zwe-charcoal-700)",
-                      textAlign: "center",
-                      lineHeight: 1.2,
-                    }}
-                  >
-                    {row.label}
-                  </span>
                 </div>
-              );
-            })}
+              ))}
+            </div>
+            <div className="vchart-labels" aria-hidden="true">
+              {co2eByCategory.map((row) => (
+                <span key={row.cat}>{row.label}</span>
+              ))}
+            </div>
           </div>
         )}
       </section>
 
-      {/* Mauritius Island Active Redistribution Hubs */}
-      <section className="section panel" aria-labelledby="map-heading">
-        <h2 id="map-heading" className="section-title" style={{ fontSize: "1.1rem", marginBottom: 8 }}>
-          Active Redistribution Hubs Across Mauritius
-        </h2>
-        <p className="section-subtitle" style={{ marginBottom: 16 }}>
-          Verified providers participating in distance-aware surplus redistribution.
-        </p>
+      {/* Hubs */}
+      <section className="section" aria-labelledby="map-heading">
+        <div className="section-header">
+          <div>
+            <span className="section-eyebrow">Network</span>
+            <h2 id="map-heading" className="section-title">
+              Active redistribution hubs
+            </h2>
+            <p className="section-subtitle">
+              Verified providers taking part in distance-aware surplus redistribution.
+            </p>
+          </div>
+        </div>
 
         <div className="card-grid">
           {verifiedProviders.map((p) => {
@@ -252,34 +243,46 @@ export default function ImpactPage() {
               (f) => f.provider_id === p.provider_id && f.status === "AVAILABLE" && f.qty_left_kg > 0
             ).length;
             return (
-              <div
-                key={p.provider_id}
-                style={{
-                  padding: 14,
-                  borderRadius: "var(--radius-sm)",
-                  background: "var(--zwe-surface)",
-                  border: "1px solid var(--zwe-charcoal-100)",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 6,
-                }}
-              >
-                <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-                  <strong style={{ color: "var(--zwe-charcoal-900)" }}>{p.business_name}</strong>
+              <div key={p.provider_id} className="hub-card">
+                <div className="hub-card-top">
+                  <span className="hub-mark" aria-hidden="true">
+                    <Building2 size={20} />
+                  </span>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <strong>{p.business_name}</strong>
+                    <div className="hub-meta">
+                      <MapPin size={13} aria-hidden="true" />
+                      <span>{p.address}</span>
+                    </div>
+                  </div>
                   <span className="zwe-chip zwe-chip--free">{p.business_type}</span>
                 </div>
-                <div className="meta-row" style={{ fontSize: "0.84rem", color: "var(--zwe-charcoal-500)" }}>
-                  <MapPin size={14} aria-hidden="true" />
-                  <span>{p.address}</span>
-                </div>
-                <div style={{ fontSize: "0.82rem", color: "var(--zwe-charcoal-500)" }}>
-                  GPS: {p.latitude.toFixed(4)}, {p.longitude.toFixed(4)} ·{" "}
-                  <strong>{openCount}</strong> open listing{openCount === 1 ? "" : "s"}
+                <div className="hub-foot">
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                    <Navigation size={12} aria-hidden="true" />
+                    {p.latitude.toFixed(4)}, {p.longitude.toFixed(4)}
+                  </span>
+                  <span>
+                    <strong style={{ color: openCount ? "var(--zwe-green-700)" : undefined }}>
+                      {openCount}
+                    </strong>{" "}
+                    open
+                  </span>
                 </div>
               </div>
             );
           })}
         </div>
+
+        <p className="method-note">
+          <Info size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 1 }} />
+          <span>
+            <strong>Methodology.</strong> *Meals assume {IMPACT_ASSUMPTIONS.kg_per_meal} kg of food
+            per meal; CO₂e assumes {IMPACT_ASSUMPTIONS.co2e_kg_per_kg} kg CO₂e avoided per kg of food
+            diverted from landfill. Both are placeholder factors from the Hackathon Plan v1.0 and only
+            QR-confirmed collections are counted.
+          </span>
+        </p>
       </section>
     </>
   );

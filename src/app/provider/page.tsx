@@ -235,22 +235,23 @@ export default function ProviderPage() {
 
   return (
     <>
-      <div className="section-header">
+      <header className="page-hero page-hero--dark rise">
         <div>
-          <h1 className="section-title">{session.name} — Provider Hub</h1>
+          <span className="page-kicker">Provider hub</span>
+          <h1 className="section-title">{session.name}</h1>
           <p className="section-subtitle">
             Post surplus food, manage active listings, and confirm QR pickups.
           </p>
         </div>
         <button
           type="button"
-          className="btn btn-primary"
+          className="btn btn-lime btn-lg"
           onClick={() => setTab("new")}
         >
           <PackagePlus size={18} aria-hidden="true" />
-          <span>New Listing</span>
+          <span>New listing</span>
         </button>
-      </div>
+      </header>
 
       {/* Own Totals */}
       <div

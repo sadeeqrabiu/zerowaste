@@ -43,19 +43,19 @@ export default function AdminPage() {
 
   return (
     <>
-      <div className="section-header">
+      <header className="page-hero page-hero--dark rise">
         <div>
-          <h1 className="section-title">
-            <ShieldCheck size={24} style={{ verticalAlign: "middle", marginRight: 6 }} aria-hidden="true" />
-            Admin Overview &amp; Account Verification
-          </h1>
+          <span className="page-kicker">
+            <ShieldCheck size={14} aria-hidden="true" /> Admin portal
+          </span>
+          <h1 className="section-title">Overview &amp; account verification</h1>
           <p className="section-subtitle">
             Approve or reject pending providers and clients. Only VERIFIED accounts can list or claim food.
           </p>
         </div>
         <button
           type="button"
-          className="btn btn-secondary btn-sm"
+          className="btn btn-ghost-dark"
           onClick={() => {
             if (window.confirm("Reset all demo listings, claims, and accounts to initial seed data?")) {
               resetDemoData();
@@ -63,9 +63,9 @@ export default function AdminPage() {
           }}
         >
           <RotateCcw size={15} aria-hidden="true" />
-          Reset Demo Data
+          Reset demo data
         </button>
-      </div>
+      </header>
 
       {/* Platform Totals (Page 31) */}
       <div className="stats-grid" style={{ marginBottom: 24 }}>

@@ -4,7 +4,6 @@ import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  Leaf,
   Store,
   BarChart3,
   QrCode,
@@ -13,9 +12,39 @@ import {
   LogOut,
   Home,
   PackagePlus,
+  MapPin,
 } from "lucide-react";
 import { useZwe } from "@/context/ZweContext";
 import { AccessibilityChatbot } from "@/components/AccessibilityChatbot";
+
+const ROLE_LABEL: Record<string, string> = {
+  PROVIDER: "Provider",
+  CLIENT: "Client",
+  ADMIN: "Admin",
+};
+
+function initials(name: string): string {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase())
+    .join("");
+}
+
+function Brand({ subtitle = true }: { subtitle?: boolean }) {
+  return (
+    <Link href="/" className="brand-link" aria-label="Zero Waste Exchange home">
+      <span className="brand-badge">
+        <img src="/logo.jpg" alt="" className="brand-logo-img" />
+      </span>
+      <span className="brand-text">
+        <span>Zero Waste Exchange</span>
+        {subtitle && <small>Mauritius</small>}
+      </span>
+    </Link>
+  );
+}
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -34,18 +63,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     { href: "/", label: "Home" },
     { href: "/marketplace", label: "Marketplace" },
     { href: "/impact", label: "Impact" },
-    ...(session?.role === "PROVIDER"
-      ? [{ href: "/provider", label: "Provider Hub" }]
-      : []),
-    ...(session?.role === "CLIENT"
-      ? [{ href: "/client", label: "Client Hub" }]
-      : []),
-    ...(session?.role === "ADMIN"
-      ? [{ href: "/admin", label: "Admin" }]
-      : []),
+    ...(session?.role === "PROVIDER" ? [{ href: "/provider", label: "Provider Hub" }] : []),
+    ...(session?.role === "CLIENT" ? [{ href: "/client", label: "Client Hub" }] : []),
+    ...(session?.role === "ADMIN" ? [{ href: "/admin", label: "Admin" }] : []),
   ];
 
-  const RoleIcon = roleLink.icon;
+  const mobileTabs = [
+    { href: "/", label: "Home", icon: Home },
+    { href: "/marketplace", label: "Market", icon: Store },
+    { href: "/impact", label: "Impact", icon: BarChart3 },
+    roleLink,
+  ];
+
+  const isActive = (href: string) => pathname === href;
 
   return (
     <div className="app-shell">
@@ -53,26 +83,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         Skip to main content
       </a>
 
-      <header className="site-header" role="banner">
+      <header className="site-header">
         <div className="container header-inner">
-          <Link href="/" className="brand-link" aria-label="Zero Waste Exchange Home">
-            <span className="brand-badge">
-              <img
-                src="/logo.jpg"
-                alt="Zero Waste Exchange logo"
-                className="brand-logo-img"
-              />
-            </span>
-            <span>Zero Waste Exchange</span>
-          </Link>
+          <Brand />
 
           <nav className="desktop-nav" aria-label="Primary navigation">
             {desktopLinks.map((item) => (
               <Link
                 key={item.href}
                 href={item.href}
-                className={`nav-link ${pathname === item.href ? "active" : ""}`}
-                aria-current={pathname === item.href ? "page" : undefined}
+                className={`nav-link ${isActive(item.href) ? "active" : ""}`}
+                aria-current={isActive(item.href) ? "page" : undefined}
               >
                 {item.label}
               </Link>
@@ -85,18 +106,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <Link
                   href={roleLink.href}
                   className="user-pill"
-                  title={`Logged in as ${session.name} (${session.role})`}
+                  title={`Signed in as ${session.name} (${session.role})`}
                 >
-                  <span className="role-dot" aria-hidden="true" />
-                  <span
-                    style={{
-                      maxWidth: 130,
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {session.name}
+                  <span className="user-avatar" aria-hidden="true">
+                    {initials(session.name)}
+                  </span>
+                  <span className="user-pill-text">
+                    <small>{ROLE_LABEL[session.role] ?? session.role}</small>
+                    <span className="user-pill-name">{session.name}</span>
                   </span>
                 </Link>
                 <button
@@ -104,15 +121,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   onClick={logout}
                   className="btn btn-ghost-dark btn-sm"
                   aria-label="Log out"
+                  title="Log out"
                 >
                   <LogOut size={16} aria-hidden="true" />
-                  <span className="sr-only">Log out</span>
                 </button>
               </>
             ) : (
               <Link href="/login" className="btn btn-lime btn-sm">
                 <LogIn size={16} aria-hidden="true" />
-                <span>Login</span>
+                <span>Sign in</span>
               </Link>
             )}
           </div>
@@ -123,67 +140,67 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="container">{children}</div>
       </main>
 
-      <footer className="site-footer" role="contentinfo">
-        <div className="container footer-inner">
-          <div>
-            <strong style={{ color: "#FFFFFF" }}>Zero Waste Exchange</strong> — Don&apos;t
-            Waste Food. Redistribute It. Make Every Meal Count.
-            <div style={{ marginTop: 4, opacity: 0.85 }}>
-              Island Innovation Challenge · Middlesex University Mauritius · Technology,
-              Sustainability &amp; Island Impact
+      <footer className="site-footer">
+        <div className="container">
+          <div className="footer-inner">
+            <div className="footer-brand">
+              <Brand subtitle={false} />
+              <p className="footer-tagline" style={{ margin: 0 }}>
+                Don&apos;t waste food. Redistribute it. Make every meal count.
+              </p>
+              <p style={{ margin: 0 }}>
+                Connecting surplus from hotels, bakeries, restaurants and supermarkets
+                with verified NGOs, shelters and community kitchens across the island.
+              </p>
+            </div>
+
+            <nav className="footer-col" aria-label="Explore">
+              <h3>Explore</h3>
+              <ul>
+                <li><Link href="/marketplace">Surplus marketplace</Link></li>
+                <li><Link href="/impact">Impact dashboard</Link></li>
+                <li><Link href="/login">Sign in or switch role</Link></li>
+              </ul>
+            </nav>
+
+            <div className="footer-col">
+              <h3>Built for</h3>
+              <ul>
+                <li>Island Innovation Challenge</li>
+                <li>Middlesex University Mauritius</li>
+                <li style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <MapPin size={14} aria-hidden="true" /> Port Louis · Grand Baie · Curepipe
+                </li>
+              </ul>
             </div>
           </div>
-          <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
-            <Link href="/marketplace" style={{ color: "#B5E26B" }}>
-              Marketplace
-            </Link>
-            <Link href="/impact" style={{ color: "#B5E26B" }}>
-              Impact Dashboard
-            </Link>
-            <Link href="/login" style={{ color: "#B5E26B" }}>
-              Switch Role
-            </Link>
+
+          <div className="footer-bottom">
+            <span>© {new Date().getFullYear()} Zero Waste Exchange</span>
+            <span>Impact counts only QR-confirmed pickups.</span>
           </div>
         </div>
       </footer>
 
-      {/* Mobile Bottom Tab Bar (iOS & Android native-style navigation) */}
       <nav className="mobile-bottom-nav" aria-label="Mobile navigation">
-        <Link
-          href="/"
-          className={`mobile-tab ${pathname === "/" ? "active" : ""}`}
-          aria-current={pathname === "/" ? "page" : undefined}
-        >
-          <Home size={20} aria-hidden="true" />
-          <span>Home</span>
-        </Link>
-        <Link
-          href="/marketplace"
-          className={`mobile-tab ${pathname === "/marketplace" ? "active" : ""}`}
-          aria-current={pathname === "/marketplace" ? "page" : undefined}
-        >
-          <Store size={20} aria-hidden="true" />
-          <span>Market</span>
-        </Link>
-        <Link
-          href="/impact"
-          className={`mobile-tab ${pathname === "/impact" ? "active" : ""}`}
-          aria-current={pathname === "/impact" ? "page" : undefined}
-        >
-          <BarChart3 size={20} aria-hidden="true" />
-          <span>Impact</span>
-        </Link>
-        <Link
-          href={roleLink.href}
-          className={`mobile-tab ${pathname === roleLink.href ? "active" : ""}`}
-          aria-current={pathname === roleLink.href ? "page" : undefined}
-        >
-          <RoleIcon size={20} aria-hidden="true" />
-          <span>{roleLink.label}</span>
-        </Link>
+        {mobileTabs.map((tab) => {
+          const Icon = tab.icon;
+          return (
+            <Link
+              key={tab.href}
+              href={tab.href}
+              className={`mobile-tab ${isActive(tab.href) ? "active" : ""}`}
+              aria-current={isActive(tab.href) ? "page" : undefined}
+            >
+              <span className="mobile-tab-icon">
+                <Icon size={20} aria-hidden="true" strokeWidth={isActive(tab.href) ? 2.4 : 2} />
+              </span>
+              <span>{tab.label}</span>
+            </Link>
+          );
+        })}
       </nav>
 
-      {/* Inclusive Accessibility Chatbot for People with Disabilities */}
       <AccessibilityChatbot />
     </div>
   );
