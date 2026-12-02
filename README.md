@@ -40,7 +40,7 @@ source enough food. ZeroWaste Exchange links the two.
 ## Team
 
 - Backend, database and OCI: Tooshar, Aman
-- Frontend and UX: Shaha, Eiliyah, Shania
+- Frontend and UX: Shaha, Eiliyah
 
 ## How to Run the Frontend Locally
 
