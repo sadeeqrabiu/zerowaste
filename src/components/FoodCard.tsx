@@ -1,21 +1,19 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import {
-  Clock,
   MapPin,
-  AlertTriangle,
+  Info,
   Utensils,
   Croissant,
   Apple,
   Package,
   Milk,
-  Store,
   ArrowRight,
   Navigation,
+  Flame,
 } from "lucide-react";
 import { FoodItem, Provider } from "@/types/zwe";
-import { CATEGORY_LABELS, formatMauritiusTime } from "@/lib/geo";
 
 interface FoodCardProps {
   item: FoodItem;
@@ -32,30 +30,143 @@ const CATEGORY_ICON: Record<string, typeof Utensils> = {
   DAIRY: Milk,
 };
 
-/** "Ends in 2h 15m" style countdown; `soon` is true under 3 hours. */
-function timeLeft(deadlineIso: string): { label: string; soon: boolean; past: boolean } {
-  const ms = new Date(deadlineIso).getTime() - Date.now();
-  if (ms <= 0) return { label: "Pickup closed", soon: false, past: true };
-  const mins = Math.round(ms / 60000);
-  const h = Math.floor(mins / 60);
-  const m = mins % 60;
-  const label =
-    h >= 24 ? `Ends in ${Math.floor(h / 24)}d ${h % 24}h` : h > 0 ? `Ends in ${h}h ${m}m` : `Ends in ${m}m`;
-  return { label, soon: ms < 3 * 3600 * 1000, past: false };
+const CARD_CATEGORY_LABELS: Record<string, string> = {
+  COOKED_MEALS: "Cooked meals",
+  BAKERY: "Bakery",
+  FRUIT_VEG: "Fruit & veg",
+  PACKAGED: "Packaged",
+  DAIRY: "Dairy",
+  OTHER: "Other",
+};
+
+const SOON_THRESHOLD_MS = 3 * 3600 * 1000;
+const MIN_WINDOW_MS = 6 * 3600 * 1000;
+
+interface CountdownState {
+  prefix: string;
+  clock: string;
+  soon: boolean;
+  past: boolean;
+  progressPct: number;
+}
+
+/** Live countdown ("2h 32m 16s") + urgency state and remaining progress bar percentage. */
+function getCountdown(deadlineIso: string, createdIso: string, nowMs: number): CountdownState {
+  const deadlineMs = new Date(deadlineIso).getTime();
+  const createdMs = new Date(createdIso).getTime();
+  const ms = deadlineMs - nowMs;
+
+  if (Number.isNaN(deadlineMs) || ms <= 0) {
+    return { prefix: "Pickup closed", clock: "", soon: false, past: true, progressPct: 0 };
+  }
+
+  const totalSec = Math.floor(ms / 1000);
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor((totalSec % 86400) / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+
+  const pad = (n: number) => String(n).padStart(2, "0");
+  let clock: string;
+  if (days > 0) {
+    clock = `${days}d ${hours}h ${pad(mins)}m`;
+  } else if (hours > 0) {
+    clock = `${hours}h ${pad(mins)}m ${pad(secs)}s`;
+  } else {
+    clock = `${mins}m ${pad(secs)}s`;
+  }
+
+  const soon = ms < SOON_THRESHOLD_MS;
+  const totalWindowMs = Math.max(
+    Number.isNaN(createdMs) ? MIN_WINDOW_MS : deadlineMs - createdMs,
+    MIN_WINDOW_MS
+  );
+  const progressPct = Math.min(100, Math.max(6, Math.round((ms / totalWindowMs) * 100)));
+
+  return {
+    prefix: soon ? "Closing soon" : "Ends in",
+    clock,
+    soon,
+    past: false,
+    progressPct,
+  };
+}
+
+function formatMauritiusClock(iso: string): string {
+  try {
+    return new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Indian/Mauritius",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(new Date(iso));
+  } catch {
+    return "";
+  }
+}
+
+function formatMauritiusDate(iso: string): string {
+  try {
+    return new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Indian/Mauritius",
+      day: "2-digit",
+      month: "short",
+    }).format(new Date(iso));
+  } catch {
+    return "";
+  }
+}
+
+function formatStatusLabel(status: FoodItem["status"]): string {
+  const formatted = status.replace("_", " ").toLowerCase();
+  return formatted.charAt(0).toUpperCase() + formatted.slice(1);
 }
 
 export function FoodCard({ item, provider, distanceKm, onClaim, actionSlot }: FoodCardProps) {
-  const unitPlural = item.unit === "item" ? "items" : "kg";
-  const unit = item.unit === "item" ? "item" : "kg";
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  const isItemUnit = item.unit === "item";
+  const priceUnitLabel = isItemUnit ? "each" : "kg";
+  const qtyUnitSuffix = isItemUnit ? "" : " kg";
+
+  const countdown = getCountdown(item.pickup_deadline, item.created_at, nowMs);
   const isAvailable =
-    item.status === "AVAILABLE" &&
-    item.qty_left_kg > 0 &&
-    new Date(item.pickup_deadline) > new Date();
+    item.status === "AVAILABLE" && item.qty_left_kg > 0 && !countdown.past;
+
+  useEffect(() => {
+    if (item.status !== "AVAILABLE" || countdown.past) return;
+    const id = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [item.status, item.pickup_deadline, countdown.past]);
 
   const Icon = CATEGORY_ICON[item.category] ?? Package;
-  const remainingPct =
-    item.qty_total_kg > 0 ? Math.max(4, Math.round((item.qty_left_kg / item.qty_total_kg) * 100)) : 0;
-  const countdown = timeLeft(item.pickup_deadline);
+  const categoryLabel = CARD_CATEGORY_LABELS[item.category] || item.category;
+
+  const isLowStock =
+    isAvailable &&
+    (item.qty_left_kg <= 8 ||
+      (item.qty_total_kg > 0 && item.qty_left_kg / item.qty_total_kg <= 0.3));
+
+  const pickupClock = formatMauritiusClock(item.pickup_deadline);
+  const pickupDate = formatMauritiusDate(item.pickup_deadline);
+
+  const priceBlock = (
+    <div className="card-price-block">
+      {item.listing_type === "FREE" ? (
+        <>
+          <span className="card-free-badge">Free</span>
+          <span className="card-free-sub">Community surplus</span>
+        </>
+      ) : (
+        <div className="card-price">
+          <strong className="card-price-amount">Rs {item.price_per_kg_rs}</strong>
+          <span className="card-price-unit">/ {priceUnitLabel}</span>
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <article className="card" aria-label={item.food_name}>
@@ -65,113 +176,146 @@ export function FoodCard({ item, provider, distanceKm, onClaim, actionSlot }: Fo
         ) : (
           <div className="card-illustration" aria-hidden="true">
             <Icon size={52} strokeWidth={1.5} />
-            <span className="card-illustration-label">
-              {CATEGORY_LABELS[item.category] || item.category}
-            </span>
+            <span className="card-illustration-label">{categoryLabel}</span>
           </div>
         )}
 
         <div className="card-media-badges">
-          <span className={`zwe-chip ${item.listing_type === "FREE" ? "zwe-chip--free" : "zwe-chip--disc"}`}>
-            {item.listing_type === "FREE" ? "Free" : `Rs ${item.price_per_kg_rs} / ${unit}`}
+          <span className="card-cat-pill">
+            <Icon size={13} strokeWidth={2.1} aria-hidden="true" />
+            <span>{categoryLabel}</span>
           </span>
-          {typeof distanceKm === "number" && (
-            <span className="zwe-chip zwe-chip--neutral">
-              <Navigation size={11} aria-hidden="true" />
-              {distanceKm} km
+
+          {item.status !== "AVAILABLE" || item.qty_left_kg <= 0 ? (
+            <span className="card-stock-pill card-stock-pill--muted">
+              {item.status !== "AVAILABLE" ? formatStatusLabel(item.status) : "Fully claimed"}
+            </span>
+          ) : (
+            <span
+              className={`card-stock-pill ${isLowStock ? "card-stock-pill--low" : ""}`}
+              aria-label={`${item.qty_left_kg}${qtyUnitSuffix} left of ${item.qty_total_kg}${qtyUnitSuffix}`}
+            >
+              {isLowStock && <Flame size={13} strokeWidth={2.2} aria-hidden="true" />}
+              <span>
+                {isLowStock ? "Only " : ""}
+                {item.qty_left_kg}
+                {qtyUnitSuffix} left
+              </span>
             </span>
           )}
         </div>
 
-        {item.status === "AVAILABLE" && !countdown.past && (
-          <span className={`card-urgency ${countdown.soon ? "is-soon" : ""}`} suppressHydrationWarning>
-            <Clock size={13} aria-hidden="true" />
-            <span suppressHydrationWarning>{countdown.label}</span>
+        {typeof distanceKm === "number" && (
+          <span className="card-distance-pill">
+            <Navigation size={11} aria-hidden="true" />
+            <span>{distanceKm} km</span>
           </span>
         )}
       </div>
 
-      <div className="card-body">
-        <div className="card-provider">
-          <span className="card-provider-mark" aria-hidden="true">
-            <Store size={13} />
-          </span>
-          <span>{provider?.business_name || "Verified provider"}</span>
+      {/* Urgency & countdown strip */}
+      <div
+        className={`card-timer-strip ${
+          !isAvailable ? "is-closed" : countdown.soon ? "is-soon" : "is-active"
+        }`}
+        suppressHydrationWarning
+      >
+        <div className="card-timer-track" aria-hidden="true">
+          <div
+            className="card-timer-fill"
+            style={{ width: isAvailable ? `${countdown.progressPct}%` : "0%" }}
+            suppressHydrationWarning
+          />
         </div>
-
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
-          <h3 className="card-title">{item.food_name}</h3>
-          {item.status !== "AVAILABLE" && (
-            <span
-              className={`zwe-chip ${item.status === "FULLY_CLAIMED" ? "zwe-chip--reserved" : "zwe-chip--expired"}`}
-            >
-              {item.status.replace("_", " ")}
+        <div className="card-timer-row">
+          <span className="card-timer-left" suppressHydrationWarning>
+            <span className="card-timer-dot" aria-hidden="true" />
+            {isAvailable ? (
+              <>
+                <strong className="card-timer-prefix" suppressHydrationWarning>
+                  {countdown.prefix}
+                </strong>
+                <span className="card-timer-sep" aria-hidden="true">·</span>
+                <span className="card-timer-clock tabular" suppressHydrationWarning>
+                  {countdown.clock}
+                </span>
+              </>
+            ) : (
+              <strong className="card-timer-prefix" suppressHydrationWarning>
+                {item.status !== "AVAILABLE"
+                  ? formatStatusLabel(item.status)
+                  : "Pickup closed"}
+              </strong>
+            )}
+          </span>
+          {pickupClock && (
+            <span className="card-timer-by tabular" suppressHydrationWarning>
+              By {pickupClock}
             </span>
           )}
         </div>
+      </div>
+
+      <div className="card-body">
+        <div className="card-meta-top">
+          <span className="card-provider-name">
+            {provider?.business_name || "Verified provider"}
+          </span>
+          {pickupDate && (
+            <span className="card-date" suppressHydrationWarning>
+              {pickupDate}
+            </span>
+          )}
+        </div>
+
+        <h3 className="card-title">{item.food_name}</h3>
 
         <p className="card-desc">{item.description}</p>
 
-        <div className="qty-meter">
-          <div className="qty-meter-head">
-            <span>
-              <strong>{item.qty_left_kg}</strong> {unitPlural} left
-            </span>
-            <span>of {item.qty_total_kg} {unitPlural}</span>
-          </div>
-          <div
-            className="qty-meter-track"
-            role="meter"
-            aria-label="Quantity remaining"
-            aria-valuemin={0}
-            aria-valuemax={item.qty_total_kg}
-            aria-valuenow={item.qty_left_kg}
-          >
-            <div className="qty-meter-fill" style={{ width: `${remainingPct}%` }} />
-          </div>
-        </div>
-
-        <div className="card-meta">
-          <div className="meta-row">
-            <MapPin size={15} aria-hidden="true" />
+        <div className="card-details">
+          <div className="card-location">
+            <MapPin size={15} strokeWidth={1.9} aria-hidden="true" />
             <span>{item.pickup_address}</span>
           </div>
-          <div className="meta-row">
-            <Clock size={15} aria-hidden="true" />
-            <span suppressHydrationWarning>
-              Pickup by {formatMauritiusTime(item.pickup_deadline)} (MUT)
-            </span>
-          </div>
+
           {item.allergens && item.allergens !== "None" && (
-            <div className="meta-row meta-row--warn">
-              <AlertTriangle size={15} aria-hidden="true" />
-              <span>Contains {item.allergens}</span>
+            <div className="card-allergens">
+              <Info size={15} strokeWidth={1.9} aria-hidden="true" />
+              <span>
+                <strong>Allergens:</strong> {item.allergens}
+              </span>
             </div>
           )}
         </div>
+      </div>
 
-        {(actionSlot || onClaim) && (
-          <div className="card-footer">
-            {actionSlot ? (
-              actionSlot
-            ) : (
+      <div className={`card-footer ${actionSlot ? "card-footer--stacked" : ""}`}>
+        {actionSlot ? (
+          <>
+            <div className="card-footer-price-row">{priceBlock}</div>
+            <div className="card-footer-slot">{actionSlot}</div>
+          </>
+        ) : (
+          <>
+            {priceBlock}
+            {onClaim && (
               <button
                 type="button"
-                className="btn btn-primary btn-block"
+                className="btn btn-primary card-claim-btn"
                 disabled={!isAvailable}
-                onClick={() => onClaim?.(item)}
+                onClick={() => onClaim(item)}
               >
                 {isAvailable ? (
                   <>
-                    Claim this food
+                    Claim food
                     <ArrowRight size={16} aria-hidden="true" className="btn-arrow" />
                   </>
                 ) : (
-                  item.status.replace("_", " ")
+                  formatStatusLabel(item.status)
                 )}
               </button>
             )}
-          </div>
+          </>
         )}
       </div>
     </article>
