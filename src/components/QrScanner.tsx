@@ -1,15 +1,43 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Camera, CameraOff, Upload } from "lucide-react";
+import { Camera, CameraOff, RefreshCw, Upload } from "lucide-react";
 
 interface QrScannerProps {
   onScan: (decodedText: string) => void;
 }
 
+interface CameraDevice {
+  id: string;
+  label: string;
+}
+
+function pickBestCamera(cameras: CameraDevice[]): CameraDevice {
+  // 1. Prefer real rear/back camera on phones
+  const back = cameras.find((c) => /back|rear|environment/i.test(c.label));
+  if (back) return back;
+
+  // 2. Prefer built-in / integrated / USB webcam on laptops
+  const integrated = cameras.find((c) =>
+    /integrated|built-in|webcam|hd camera|usb|facetime|front/i.test(c.label)
+  );
+  if (integrated) return integrated;
+
+  // 3. Avoid Windows Phone Link / virtual cameras if another camera exists
+  const nonVirtual = cameras.find(
+    (c) => !/phone link|virtual|obs|ivcam|droidcam|iriun|\b\d{6,}[a-z0-9]*\b/i.test(c.label)
+  );
+  if (nonVirtual) return nonVirtual;
+
+  return cameras[0];
+}
+
 export function QrScanner({ onScan }: QrScannerProps) {
   const [scanning, setScanning] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string>("");
+  const [cameras, setCameras] = useState<CameraDevice[]>([]);
+  const [selectedCameraId, setSelectedCameraId] = useState<string>("");
   const readerId = "zwe-qr-reader";
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const scannerRef = useRef<any>(null);
@@ -28,6 +56,7 @@ export function QrScanner({ onScan }: QrScannerProps) {
       scannerRef.current = null;
     }
     setScanning(false);
+    setStarting(false);
   };
 
   useEffect(() => {
@@ -36,34 +65,96 @@ export function QrScanner({ onScan }: QrScannerProps) {
     };
   }, []);
 
-  const startScanner = async () => {
+  const startScanner = async (overrideCameraId?: string) => {
     setError("");
+
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setError(
+        "Camera API is blocked in this browser context. Open the app on http://localhost:3000 or HTTPS, or use Scan QR Image."
+      );
+      return;
+    }
+
+    setStarting(true);
+    setScanning(true);
+
+    // Wait a tick so #zwe-qr-reader has real dimensions before mounting video
+    await new Promise((r) => setTimeout(r, 80));
+
     try {
       const { Html5Qrcode } = await import("html5-qrcode");
-      await stopScanner();
+      if (scannerRef.current) {
+        await stopScanner();
+        setScanning(true);
+        setStarting(true);
+      }
 
       const scanner = new Html5Qrcode(readerId);
       scannerRef.current = scanner;
-      setScanning(true);
 
-      await scanner.start(
-        { facingMode: "environment" },
-        { fps: 10, qrbox: { width: 220, height: 220 } },
-        (decodedText: string) => {
-          stopScanner();
-          onScan(decodedText.trim().toUpperCase());
-        },
-        () => {
-          // Ignore per-frame "no QR found" messages
+      const config = {
+        fps: 10,
+        qrbox: { width: 220, height: 220 },
+        aspectRatio: 1.0,
+      };
+
+      const onDecoded = (decodedText: string) => {
+        stopScanner();
+        onScan(decodedText.trim().toUpperCase());
+      };
+
+      const onFrameError = () => {
+        // Ignore per-frame "no QR found" messages
+      };
+
+      let list = cameras;
+      try {
+        const found = await Html5Qrcode.getCameras();
+        if (found && found.length > 0) {
+          list = found.map((c, idx) => ({
+            id: c.id,
+            label: c.label || `Camera ${idx + 1}`,
+          }));
+          setCameras(list);
         }
-      );
+      } catch {
+        // Ignore enumeration error
+      }
+
+      const targetId =
+        overrideCameraId ||
+        selectedCameraId ||
+        (list.length > 0 ? pickBestCamera(list).id : "");
+
+      if (targetId) {
+        setSelectedCameraId(targetId);
+        await scanner.start(targetId, config, onDecoded, onFrameError);
+      } else {
+        try {
+          await scanner.start({ facingMode: "environment" }, config, onDecoded, onFrameError);
+        } catch {
+          await scanner.start({ facingMode: "user" }, config, onDecoded, onFrameError);
+        }
+      }
+
+      setStarting(false);
     } catch (err) {
-      setScanning(false);
+      await stopScanner();
       const msg =
         err instanceof Error ? err.message : "Could not access camera.";
       setError(
-        `Camera unavailable (${msg}). Allow camera permission on HTTPS/localhost, or scan a QR image / type the code manually.`
+        `Camera unavailable (${msg}). Try selecting your laptop webcam in the camera dropdown, or use Scan QR Image.`
       );
+    }
+  };
+
+  const handleSwitchCamera = async () => {
+    if (cameras.length < 2) return;
+    const idx = cameras.findIndex((c) => c.id === selectedCameraId);
+    const next = cameras[(idx + 1) % cameras.length];
+    setSelectedCameraId(next.id);
+    if (scanning) {
+      await startScanner(next.id);
     }
   };
 
@@ -92,10 +183,11 @@ export function QrScanner({ onScan }: QrScannerProps) {
           <button
             type="button"
             className="btn btn-primary"
-            onClick={startScanner}
+            onClick={() => startScanner()}
+            disabled={starting}
           >
             <Camera size={18} aria-hidden="true" />
-            <span>Start Camera Scanner</span>
+            <span>{starting ? "Starting Camera…" : "Start Camera Scanner"}</span>
           </button>
         ) : (
           <button
@@ -105,6 +197,18 @@ export function QrScanner({ onScan }: QrScannerProps) {
           >
             <CameraOff size={18} aria-hidden="true" />
             <span>Stop Camera</span>
+          </button>
+        )}
+
+        {cameras.length > 1 && (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={handleSwitchCamera}
+            title="Switch to another camera"
+          >
+            <RefreshCw size={16} aria-hidden="true" />
+            <span>Switch Camera</span>
           </button>
         )}
 
@@ -126,14 +230,40 @@ export function QrScanner({ onScan }: QrScannerProps) {
         />
       </div>
 
+      {cameras.length > 1 && (
+        <div className="form-group">
+          <label htmlFor="camera-select" className="form-label">
+            Active Camera
+          </label>
+          <select
+            id="camera-select"
+            className="form-control"
+            value={selectedCameraId}
+            onChange={(e) => {
+              const id = e.target.value;
+              setSelectedCameraId(id);
+              if (scanning) {
+                startScanner(id);
+              }
+            }}
+          >
+            {cameras.map((cam) => (
+              <option key={cam.id} value={cam.id}>
+                {cam.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
       {error && <div className="alert alert-warning">{error}</div>}
 
       <div
         id={readerId}
         style={{
           width: "100%",
-          maxWidth: 360,
-          minHeight: scanning ? 260 : 0,
+          maxWidth: 380,
+          minHeight: scanning ? 280 : 0,
           borderRadius: 12,
           overflow: "hidden",
           border: scanning ? "2px solid var(--zwe-green-700)" : "none",
