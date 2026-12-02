@@ -296,6 +296,7 @@ interface ZweContextValue {
     collections: number;
   };
   loginAsDemo: (email: string) => { ok: boolean; error?: string };
+  loginAsAdmin: (email: string) => { ok: boolean; error?: string };
   logout: () => void;
   registerAccount: (input: RegisterInput) => { ok: boolean; message: string };
   createListing: (input: NewListingInput) => { ok: boolean; error?: string; food?: FoodItem };
@@ -451,6 +452,19 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
       ok: false,
       error: "Account not found. Choose one of the demo accounts or sign up below.",
     };
+  };
+
+  const loginAsAdmin = (email: string): { ok: boolean; error?: string } => {
+    const normalized = email.trim().toLowerCase();
+    if (!normalized || !normalized.includes("@")) {
+      return { ok: false, error: "Please enter a valid admin email address." };
+    }
+    setSession({
+      role: "ADMIN",
+      email: normalized,
+      name: "Platform Admin",
+    });
+    return { ok: true };
   };
 
   const logout = () => setSession(null);
@@ -700,6 +714,7 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
         a11y,
         impact,
         loginAsDemo,
+        loginAsAdmin,
         logout,
         registerAccount,
         createListing,
