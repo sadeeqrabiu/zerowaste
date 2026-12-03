@@ -5,15 +5,14 @@ import {
 } from "oci-common";
 import { GenerativeAiAgentRuntimeClient } from "oci-generativeaiagentruntime";
 
-const DEFAULT_AGENT_ENDPOINT_ID =
-  "ocid1.genaiagentendpoint.oc1.uk-london-1.amaaaaaa7neoh7iavx6bbka3dk3id3l55p6b5kiijhrx5osgpwpr3gt3mz4q";
-
 let runtimeClient: GenerativeAiAgentRuntimeClient | undefined;
 
 export function getAgentRuntimeClient() {
   const regionId = process.env.OCI_REGION || "uk-london-1";
-  const endpointId =
-    process.env.OCI_GENAI_AGENT_ENDPOINT_ID?.trim() || DEFAULT_AGENT_ENDPOINT_ID;
+  const endpointId = process.env.OCI_GENAI_AGENT_ENDPOINT_ID?.trim();
+  if (!endpointId) {
+    throw new Error("OCI agent endpoint is not configured: set OCI_GENAI_AGENT_ENDPOINT_ID.");
+  }
 
   if (!runtimeClient) {
     const tenancyId = process.env.OCI_TENANCY_OCID?.trim();

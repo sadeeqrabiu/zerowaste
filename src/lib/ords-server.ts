@@ -16,6 +16,50 @@ export function getOrdsApiUrl(path: string): string {
   return new URL(path, baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`).toString();
 }
 
+/**
+ * Oracle sometimes takes longer than Node's 10s connect limit, or drops a
+ * connection. A request that never connected never reached Oracle, so it is
+ * safe to retry for any method; other failures are only retried for GETs.
+ */
+const CONNECT_ERRORS = new Set([
+  "UND_ERR_CONNECT_TIMEOUT",
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ENETUNREACH",
+]);
+const MAX_ATTEMPTS = 3;
+const ORDS_TIMEOUT_MS = 25_000;
+
+function errorCode(err: unknown): string {
+  return err instanceof Error
+    ? (err.cause as { code?: string } | undefined)?.code ?? err.name
+    : String(err);
+}
+
+/** `fetch` to Oracle with a timeout and retries for connection failures. */
+export async function fetchOrds(url: string, init: RequestInit = {}): Promise<Response> {
+  const method = (init.method ?? "GET").toUpperCase();
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fetch(url, {
+        cache: "no-store",
+        ...init,
+        signal: AbortSignal.timeout(ORDS_TIMEOUT_MS),
+      });
+    } catch (err) {
+      const code = errorCode(err);
+      const path = url.replace(/^.*\/v1\//, "");
+      console.error(`[ords] ${method} ${path} failed (attempt ${attempt}): ${code}`);
+      const retryable =
+        code !== "TimeoutError" && (CONNECT_ERRORS.has(code) || method === "GET");
+      if (!retryable || attempt >= MAX_ATTEMPTS) throw err;
+      await new Promise((r) => setTimeout(r, 500 * attempt));
+    }
+  }
+}
+
 async function readOrdsResponse(response: Response): Promise<{ status: number; body: unknown }> {
   const responseText = await response.text();
   let body: unknown = {};
@@ -35,14 +79,13 @@ export async function getOrdsJson(
   path: string,
   token: string
 ): Promise<{ status: number; body: unknown }> {
-  const response = await fetch(getOrdsApiUrl(path), {
+  const response = await fetchOrds(getOrdsApiUrl(path), {
     method: "GET",
     headers: {
       Accept: "application/json",
       "X-ZWE-Token": token,
       Authorization: `Bearer ${token}`,
     },
-    cache: "no-store",
   });
   return readOrdsResponse(response);
 }
@@ -62,11 +105,10 @@ export async function postOrdsJson(
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const response = await fetch(getOrdsApiUrl(path), {
+  const response = await fetchOrds(getOrdsApiUrl(path), {
     method: "POST",
     headers,
     body: JSON.stringify(payload),
-    cache: "no-store",
   });
   return readOrdsResponse(response);
 }

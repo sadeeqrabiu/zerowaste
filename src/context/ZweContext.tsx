@@ -477,6 +477,28 @@ interface ZweContextValue {
   getFoodById: (id: number) => FoodItem | undefined;
 }
 
+/** Matches the `zwe_ords_token` cookie's maxAge set by /api/auth/login. */
+const API_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+
+function isSessionExpired(session: SessionUser): boolean {
+  return (
+    session.source === "api" &&
+    (typeof session.expires_at !== "number" || session.expires_at <= Date.now())
+  );
+}
+
+/**
+ * Restores a stored session. Oracle sessions from before the token moved into
+ * the HttpOnly cookie (no `expires_at`) or past their expiry are dropped, and
+ * any token left in old saved state is discarded.
+ */
+function restoreSession(stored: unknown): SessionUser | null {
+  if (!stored || typeof stored !== "object") return null;
+  const { token: _legacyToken, ...session } = stored as SessionUser & { token?: unknown };
+  void _legacyToken;
+  return isSessionExpired(session) ? null : session;
+}
+
 const ZweContext = createContext<ZweContextValue | null>(null);
 
 export function ZweProvider({ children }: { children: React.ReactNode }) {
@@ -504,7 +526,7 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
 
   const isLive = apiStatus === "live";
   const demoMode = apiStatus === "offline";
-  const isApiSession = session?.source === "api" && !!session.token;
+  const isApiSession = session?.source === "api";
 
   // Connected to Oracle: drop any demo session left in localStorage
   useEffect(() => {
@@ -572,11 +594,11 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
 
   // Load the signed-in receiver's claims from Oracle
   const refreshMyClaims = useCallback(async () => {
-    if (session?.source !== "api" || !session.token || session.role !== "CLIENT") return;
+    if (session?.source !== "api" || session.role !== "CLIENT") return;
     setClaimsLoading(true);
     setClaimsError(null);
     try {
-      setApiClaims(await zweApi.myClaims(session.token, session.client_id ?? 0));
+      setApiClaims(await zweApi.myClaims(session.client_id ?? 0));
     } catch (error) {
       console.error("Could not load receiver claims from Oracle:", error);
       setClaimsError(
@@ -588,7 +610,7 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
   }, [session]);
 
   const refreshMyProviderDashboard = useCallback(async () => {
-    if (session?.source !== "api" || !session.token || session.role !== "PROVIDER") {
+    if (session?.source !== "api" || session.role !== "PROVIDER") {
       setProviderListings([]);
       setProviderClaims([]);
       setProviderDashboardError(null);
@@ -599,7 +621,7 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
     setProviderDashboardLoading(true);
     setProviderDashboardError(null);
     try {
-      const dashboard = await zweApi.providerDashboard(session.token);
+      const dashboard = await zweApi.providerDashboard();
       setProviderListings(dashboard.listings);
       setProviderClaims(dashboard.claims);
     } catch (error) {
@@ -645,7 +667,7 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
         if (parsed.clients) setClients(parsed.clients);
         if (parsed.foodItems) setFoodItems(parsed.foodItems);
         if (parsed.claims) setClaims(parsed.claims);
-        if (parsed.session !== undefined) setSession(parsed.session);
+        if (parsed.session !== undefined) setSession(restoreSession(parsed.session));
       }
       const rawA11y = localStorage.getItem(A11Y_STORAGE_KEY);
       if (rawA11y) {
@@ -826,9 +848,9 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
       throw new Error("Sign in with a provider or client account to edit your profile.");
     }
 
-    if (session.source === "api" && session.token) {
+    if (session.source === "api") {
       try {
-        return await zweApi.myProfile(session.token);
+        return await zweApi.myProfile();
       } catch (error) {
         if (error instanceof ZweApiError && [401, 403, 404].includes(error.status)) {
           logout();
@@ -879,8 +901,8 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
 
     try {
       let updated: OwnProfile;
-      if (session.source === "api" && session.token) {
-        updated = await zweApi.updateMyProfile(session.token, profile);
+      if (session.source === "api") {
+        updated = await zweApi.updateMyProfile(profile);
       } else {
         const role = session.role;
         updated = {
@@ -956,7 +978,6 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
       if (
         !session ||
         session.source !== "api" ||
-        !session.token ||
         (session.role !== "PROVIDER" && session.role !== "CLIENT")
       ) {
         return {
@@ -1040,7 +1061,7 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
       res.providerId != null ? liveProviders.find((p) => p.provider_id === res.providerId) : undefined;
     setSession({
       source: "api",
-      token: res.token,
+      expires_at: Date.now() + API_SESSION_TTL_MS,
       role: res.role,
       email,
       name: res.name || provider?.business_name || email.split("@")[0],
@@ -1157,11 +1178,6 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
           latitude: input.latitude ?? null,
           longitude: input.longitude ?? null,
         });
-        // If the backend signs the new account straight in, start the session
-        if (res.login) {
-          const started = startApiSession(res.login, normalized);
-          if (started.ok) return { ok: true, message: res.message, redirect: started.redirect };
-        }
         return { ok: true, message: res.message };
       } catch (err) {
         return {
@@ -1228,12 +1244,12 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
       return { ok: false, error: "The demo session is no longer available. Sign in again." };
     }
     if (session.source === "api") {
-      if (!session.token) return { ok: false, error: "Your sign-in session has expired. Sign in again." };
+      if (isSessionExpired(session)) return { ok: false, error: "Your sign-in session has expired. Sign in again." };
       if (input.unit === "item") {
         return { ok: false, error: "Live Oracle listings currently support quantities in kilograms." };
       }
       try {
-        await zweApi.createListing(session.token, {
+        await zweApi.createListing({
           food_name: input.food_name.trim(),
           description: input.description.trim(),
           category: input.category,
@@ -1321,7 +1337,7 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (session.source === "api") {
-      if (!session.token) {
+      if (isSessionExpired(session)) {
         return { ok: false, error: "Your sign-in session has expired. Sign in again." };
       }
       if (patch.unit === "item") {
@@ -1337,7 +1353,7 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
         OTHER: "OTHER",
       };
       try {
-        await zweApi.updateProviderListing(session.token, foodId, {
+        await zweApi.updateProviderListing(foodId, {
           food_name: patch.food_name ?? existing.food_name,
           food_category: categories[patch.category ?? existing.category],
           description: patch.description ?? existing.description,
@@ -1397,11 +1413,11 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
       return { ok: false, error: "The demo session is no longer available. Sign in again." };
     }
     if (session.source === "api") {
-      if (!session.token) {
+      if (isSessionExpired(session)) {
         return { ok: false, error: "Your sign-in session has expired. Sign in again." };
       }
       try {
-        await zweApi.cancelProviderListing(session.token, foodId);
+        await zweApi.cancelProviderListing(foodId);
         await Promise.all([refreshLiveData(), refreshMyProviderDashboard()]);
         return { ok: true };
       } catch (error) {
@@ -1465,11 +1481,11 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (session.source === "api") {
-      if (!session.token) {
+      if (isSessionExpired(session)) {
         return { ok: false, error: "Your sign-in session has expired. Sign in again." };
       }
       try {
-        const res = await zweApi.claim(session.token, foodId, normalizedQty);
+        const res = await zweApi.claim(foodId, normalizedQty);
         const claim: Claim = {
           claim_id: res.claim_id,
           food_id: foodId,
@@ -1534,11 +1550,11 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
     const clean = pickupCode.trim().toUpperCase();
 
     if (session.source === "api") {
-      if (!session.token) {
+      if (isSessionExpired(session)) {
         return { ok: false, error: "Your sign-in session has expired. Sign in again." };
       }
       try {
-        await zweApi.confirmPickup(session.token, clean);
+        await zweApi.confirmPickup(clean);
         await Promise.all([refreshLiveData(), refreshMyProviderDashboard()]);
         return { ok: true };
       } catch (err) {

@@ -118,8 +118,11 @@ export interface SessionUser {
   profile_image_url?: string;
   /** "api" sessions came from Oracle `auth/login`; "demo" ones are local. */
   source?: "api" | "demo";
-  /** Bearer token issued by `ZWE_ISSUE_TOKEN`, sent on authenticated calls. */
-  token?: string;
+  /**
+   * When the Oracle sign-in cookie expires (epoch ms). The token itself lives
+   * only in the HttpOnly `zwe_ords_token` cookie, never in browser storage.
+   */
+  expires_at?: number;
 }
 
 export interface AccessibilitySettings {

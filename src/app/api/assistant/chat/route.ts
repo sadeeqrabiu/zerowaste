@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import type { models } from "oci-generativeaiagentruntime";
 import { getAgentRuntimeClient } from "@/lib/oci-agent";
 import { getOrdsApiUrl, isRecord } from "@/lib/ords-server";
+import { clientIp, createRateLimiter } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -11,6 +12,12 @@ const SESSION_COOKIE = "zwe_assist_session";
 const MAX_MESSAGE_LENGTH = 1000;
 const MAX_FOOD_PAGES = 20;
 const FOOD_PAGE_SIZE = 100;
+const FOOD_CACHE_MS = 30_000;
+
+// The assistant is public, and agent calls are billed to the OCI tenancy, so
+// cap how often one visitor can use it (per server instance).
+const perMinute = createRateLimiter(8, 60_000);
+const perHour = createRateLimiter(60, 60 * 60_000);
 
 interface PublicFoodListing {
   name: string;
@@ -54,7 +61,20 @@ async function getJson(url: string): Promise<unknown> {
   }
 }
 
-async function getOpenFoodListings(): Promise<PublicFoodListing[]> {
+let foodCache: { expiresAt: number; listings: Promise<PublicFoodListing[]> } | null = null;
+
+/** Listings are shared by every visitor, so reuse one fetch for a short while. */
+function getOpenFoodListings(): Promise<PublicFoodListing[]> {
+  if (foodCache && foodCache.expiresAt > Date.now()) return foodCache.listings;
+  const listings = fetchOpenFoodListings();
+  foodCache = { expiresAt: Date.now() + FOOD_CACHE_MS, listings };
+  listings.catch(() => {
+    if (foodCache?.listings === listings) foodCache = null;
+  });
+  return listings;
+}
+
+async function fetchOpenFoodListings(): Promise<PublicFoodListing[]> {
   const allRows: Record<string, unknown>[] = [];
   let offset = 0;
 
@@ -353,6 +373,16 @@ function getErrorMessage(error: unknown): string {
 }
 
 export async function POST(request: Request) {
+  const ip = clientIp(request);
+  let limited = perMinute(ip);
+  if (limited.ok) limited = perHour(ip);
+  if (!limited.ok) {
+    return NextResponse.json(
+      { message: "You're sending messages too quickly. Please wait a moment and try again." },
+      { status: 429, headers: { "Retry-After": String(limited.retryAfterSec) } }
+    );
+  }
+
   let payload: unknown;
   try {
     const rawBody = await request.text();
@@ -476,13 +506,13 @@ export async function POST(request: Request) {
     const detail = getErrorMessage(error);
     console.error("[assistant] Request failed:", detail);
     const authNotConfigured =
-      /config file|oci config|profile|private key|authentication details|environment authentication|tenancy|fingerprint|enoent|no such file/i.test(
+      /config file|oci config|profile|private key|authentication details|environment authentication|tenancy|fingerprint|enoent|no such file|not configured/i.test(
         detail
       );
     return NextResponse.json(
       {
         message: authNotConfigured
-          ? "OCI signing credentials are missing or invalid. Configure a DEFAULT profile in ~/.oci/config, or set OCI_TENANCY_OCID, OCI_USER_OCID, OCI_FINGERPRINT, and OCI_PRIVATE_KEY in the server environment."
+          ? "The OCI assistant is not configured. Set OCI_GENAI_AGENT_ENDPOINT_ID, and either configure a DEFAULT profile in ~/.oci/config or set OCI_TENANCY_OCID, OCI_USER_OCID, OCI_FINGERPRINT, and OCI_PRIVATE_KEY in the server environment."
           : "The assistant could not reach Oracle. Check the OCI Agent endpoint permissions and server-side OCI authentication, then try again.",
       },
       { status: authNotConfigured ? 503 : 502 }

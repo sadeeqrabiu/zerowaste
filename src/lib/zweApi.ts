@@ -119,21 +119,6 @@ interface UpdateProviderListingInput {
   food_image_content_type?: "image/jpeg";
 }
 
-interface ApiLoginResponse {
-  success: boolean;
-  role?: string;
-  name?: string | null;
-  displayName?: string | null;
-  profileImageUrl?: string | null;
-  email?: string | null;
-  providerId?: number | null;
-  receiverId?: number | null;
-  verificationStatus?: string | null;
-  accountStatus?: string | null;
-  token?: string;
-  message?: string;
-}
-
 /* ------------------------------------------------------------------ */
 /* Errors                                                              */
 /* ------------------------------------------------------------------ */
@@ -151,18 +136,18 @@ export class ZweApiError extends Error {
  */
 async function request<T>(
   path: string,
-  init: RequestInit & { token?: string; fallbackError?: string } = {}
+  init: RequestInit & { fallbackError?: string } = {}
 ): Promise<T> {
-  const { token, fallbackError, headers, ...rest } = init;
+  const { fallbackError, headers, ...rest } = init;
   let res: Response;
   try {
-    res = await fetch(`${PROXY}/${path}`, {
+    // Paths starting with "/" are same-origin app routes (e.g. /api/auth/register)
+    res = await fetch(path.startsWith("/") ? path : `${PROXY}/${path}`, {
       ...rest,
       cache: "no-store",
       headers: {
         Accept: "application/json",
         ...(rest.body ? { "Content-Type": "application/json" } : {}),
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...headers,
       },
     });
@@ -191,14 +176,13 @@ async function request<T>(
 }
 
 /** Follows ORDS pagination (`hasMore`) and returns every item. */
-async function getAll<T>(path: string, token?: string): Promise<T[]> {
+async function getAll<T>(path: string): Promise<T[]> {
   const items: T[] = [];
   let offset = 0;
   for (let page = 0; page < 20; page++) {
     const sep = path.includes("?") ? "&" : "?";
     const res = await request<OrdsCollection<T>>(
-      offset ? `${path}${sep}offset=${offset}` : path,
-      { token }
+      offset ? `${path}${sep}offset=${offset}` : path
     );
     items.push(...(res.items ?? []));
     if (!res.hasMore) break;
@@ -499,7 +483,6 @@ export interface ApiLogin {
   clientId?: number;
   verificationStatus?: string;
   accountStatus?: string;
-  token?: string;
 }
 
 export interface RegisterPayload {
@@ -572,7 +555,6 @@ export const zweApi = {
   },
 
   async createListing(
-    token: string,
     input: CreateListingPayload
   ): Promise<{ food_id: number }> {
     const categories: Record<FoodCategory, string> = {
@@ -585,13 +567,11 @@ export const zweApi = {
     };
     return request<{ food_id: number }>("provider/me/listings", {
       method: "POST",
-      token,
       body: JSON.stringify({
         food_name: input.food_name,
         food_category: categories[input.category],
         description: input.description,
         food_image_url: input.image_url ?? null,
-        token,
         ...(input.image_base64
           ? {
               food_image_base64: input.image_base64,
@@ -613,23 +593,20 @@ export const zweApi = {
   },
 
   async updateProviderListing(
-    token: string,
     foodId: number,
     input: UpdateProviderListingInput
   ): Promise<{ success: boolean }> {
     return request<{ success: boolean }>(`provider/me/listings/${foodId}`, {
       method: "PUT",
-      token,
-      body: JSON.stringify({ ...input, token }),
+      body: JSON.stringify(input),
       fallbackError: "Oracle could not update this listing.",
     });
   },
 
-  async cancelProviderListing(token: string, foodId: number): Promise<{ success: boolean }> {
+  async cancelProviderListing(foodId: number): Promise<{ success: boolean }> {
     return request<{ success: boolean }>(`provider/me/listings/${foodId}/cancel`, {
       method: "POST",
-      token,
-      body: JSON.stringify({ token }),
+      body: "{}",
       fallbackError: "Oracle could not cancel this listing.",
     });
   },
@@ -743,11 +720,10 @@ export const zweApi = {
     };
   },
 
-  async myProfile(token: string): Promise<OwnProfile> {
+  async myProfile(): Promise<OwnProfile> {
     const profile = await request<ApiOwnProfile>("profile/me/read", {
       method: "POST",
-      token,
-      body: JSON.stringify({ token }),
+      body: "{}",
     });
     return {
       role: profile.role,
@@ -761,12 +737,10 @@ export const zweApi = {
     };
   },
 
-  async updateMyProfile(token: string, input: OwnProfileInput): Promise<OwnProfile> {
+  async updateMyProfile(input: OwnProfileInput): Promise<OwnProfile> {
     const profile = await request<ApiOwnProfile>("profile/me/update", {
       method: "POST",
-      token,
       body: JSON.stringify({
-        token,
         name: input.name,
         contact_name: input.contactName,
         phone: input.phone,
@@ -787,7 +761,7 @@ export const zweApi = {
     };
   },
 
-  /** POST through the same-origin auth route so admin tokens stay HttpOnly. */
+  /** POST through the same-origin auth route, which keeps the token in an HttpOnly cookie. */
   async login(
     email: string,
     password: string,
@@ -836,10 +810,6 @@ export const zweApi = {
           : "Invalid email or password.";
       throw new ZweApiError(message, response.status);
     }
-    if (result.role !== "ADMIN" && (!("token" in result) || typeof result.token !== "string" || !result.token)) {
-      throw new ZweApiError("The sign-in service did not return a user session.", 502);
-    }
-    const token = "token" in result && typeof result.token === "string" ? result.token : undefined;
 
     return {
       role: toRole(result.role),
@@ -867,97 +837,74 @@ export const zweApi = {
         "accountStatus" in result && typeof result.accountStatus === "string"
           ? result.accountStatus
           : undefined,
-      token,
     };
   },
 
   /**
-   * POST auth/register. The handler validates name, email, password (8+)
-   * and an account type of PROVIDER or CLIENT. The organisation type is sent
-   * under the names a provider or receiver row would use.
+   * Sign-up through the same-origin `/api/auth/register` route, which validates
+   * the input and forwards exactly the fields Oracle's `auth/register` handler
+   * reads. New accounts start PENDING, so Oracle returns no session token.
    */
-  async register(input: RegisterPayload): Promise<{ message: string; login?: ApiLogin }> {
-    const isProvider = input.accountType === "PROVIDER";
-    const res = await request<ApiLoginResponse & { message?: string }>("auth/register", {
+  async register(input: RegisterPayload): Promise<{ message: string }> {
+    const res = await request<{ success?: boolean; message?: string }>("/api/auth/register", {
       method: "POST",
       body: JSON.stringify({
-        account_type: input.accountType,
         accountType: input.accountType,
-        role: input.accountType,
         name: input.name,
+        subType: input.subType,
         email: input.email,
         password: input.password,
-        phone: input.phone || null,
-        address: input.address || null,
+        phone: input.phone ?? "",
+        address: input.address ?? "",
         latitude: input.latitude ?? null,
         longitude: input.longitude ?? null,
-        sub_type: input.subType,
-        subType: input.subType,
-        ...(isProvider
-          ? { business_type: input.subType, business_name: input.name }
-          : { receiver_type: input.subType, client_type: input.subType, org_name: input.name }),
       }),
       fallbackError: "Registration failed. Please check your details and try again.",
     });
-    if (res && res.success === false) {
+    if (res?.success === false) {
       throw new ZweApiError(res.message ?? "Registration failed.", 400);
     }
     return {
       message:
         res?.message ??
         "Registration submitted. Your account will go live once an admin verifies it.",
-      login: res?.token
-        ? {
-            role: toRole(res.role ?? input.accountType),
-            name: res.name ?? input.name,
-            providerId: res.providerId ?? undefined,
-            clientId: res.receiverId ?? undefined,
-            verificationStatus: res.verificationStatus ?? undefined,
-            accountStatus: res.accountStatus ?? undefined,
-            token: res.token,
-          }
-        : undefined,
     };
   },
 
   /** POST claims/ (receiver only) */
-  async claim(token: string, foodId: number, quantityKg: number) {
+  async claim(foodId: number, quantityKg: number) {
     return request<{ claim_id: number; pickup_code: string; claim_status: string }>("claims", {
       method: "POST",
-      token,
-      body: JSON.stringify({ token, food_id: foodId, quantity_kg: quantityKg }),
+      body: JSON.stringify({ food_id: foodId, quantity_kg: quantityKg }),
       fallbackError:
         "The claim could not be completed. Refresh the listing and check that your receiver account is verified and active.",
     });
   },
 
   /** POST claims/:id (cancel, receiver only) */
-  async cancelClaim(token: string, claimId: number) {
+  async cancelClaim(claimId: number) {
     return request<{ success: boolean }>(`claims/${claimId}`, {
       method: "POST",
-      token,
       body: "{}",
       fallbackError: "This claim could not be cancelled.",
     });
   },
 
-  /** POST receiver/me/claims using the signed token in the JSON body. */
-  async myClaims(token: string, clientId: number): Promise<Claim[]> {
+  /** POST receiver/me/claims (the proxy adds the signed token from the cookie). */
+  async myClaims(clientId: number): Promise<Claim[]> {
     const response = await request<OrdsCollection<ApiReceiverClaim>>("receiver/me/claims", {
       method: "POST",
-      token,
-      body: JSON.stringify({ token }),
+      body: "{}",
       fallbackError: "Your saved claims could not be loaded. Try again.",
     });
     return (response.items ?? []).map((row) => mapReceiverClaim(row, clientId));
   },
 
-  /** POST provider/me/dashboard using the signed token in the JSON body. */
-  async providerDashboard(token: string): Promise<{ listings: FoodItem[]; claims: Claim[] }> {
+  /** POST provider/me/dashboard (the proxy adds the signed token from the cookie). */
+  async providerDashboard(): Promise<{ listings: FoodItem[]; claims: Claim[] }> {
     const response = await request<ApiProviderDashboard>("provider/me/dashboard", {
       method: "POST",
-      token,
-      body: JSON.stringify({ token }),
+      body: "{}",
       fallbackError: "Your provider listings and claims could not be loaded. Try again.",
     });
     if (!Array.isArray(response.listings) || !Array.isArray(response.claims)) {
@@ -970,11 +917,10 @@ export const zweApi = {
   },
 
   /** POST pickup/confirm (provider only) */
-  async confirmPickup(token: string, pickupCode: string) {
+  async confirmPickup(pickupCode: string) {
     return request<{ success: boolean; claim_status: string }>("pickup/confirm", {
       method: "POST",
-      token,
-      body: JSON.stringify({ token, pickup_code: pickupCode }),
+      body: JSON.stringify({ pickup_code: pickupCode }),
       fallbackError: "Code not found, already used, or not for your listings.",
     });
   },

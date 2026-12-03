@@ -92,7 +92,8 @@ export async function POST(request: Request) {
       receiverId: result.body.receiverId,
       verificationStatus: result.body.verificationStatus,
       accountStatus: result.body.accountStatus,
-      ...(result.body.role === "ADMIN" ? {} : { token: result.body.token }),
+      // The token stays server-side in the HttpOnly cookie below; the
+      // /api/zwe proxy and admin/profile routes attach it to Oracle calls.
     });
 
     response.cookies.set(ORDS_SESSION_COOKIE, result.body.token, {
