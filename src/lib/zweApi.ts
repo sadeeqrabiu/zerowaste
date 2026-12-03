@@ -95,6 +95,9 @@ interface ApiReceiverClaim {
 interface ApiLoginResponse {
   success: boolean;
   role?: string;
+  name?: string | null;
+  displayName?: string | null;
+  email?: string | null;
   providerId?: number | null;
   receiverId?: number | null;
   verificationStatus?: string | null;
@@ -294,11 +297,31 @@ export interface ImpactBreakdown {
 
 export interface ApiLogin {
   role: UserRole;
+  name?: string;
   providerId?: number;
   clientId?: number;
   verificationStatus?: string;
   accountStatus?: string;
   token: string;
+}
+
+export interface RegisterPayload {
+  accountType: "PROVIDER" | "CLIENT";
+  name: string;
+  email: string;
+  password: string;
+  subType: string;
+  phone?: string;
+  address?: string;
+}
+
+/** Backend role names differ from the frontend's (RECEIVER = CLIENT). */
+function toRole(raw: string | null | undefined): UserRole {
+  const r = (raw ?? "").toUpperCase();
+  if (r === "RECEIVER" || r === "CLIENT") return "CLIENT";
+  if (r === "PROVIDER") return "PROVIDER";
+  if (r === "ADMIN" || r === "ADMINISTRATOR") return "ADMIN";
+  return "PUBLIC";
 }
 
 /* ------------------------------------------------------------------ */
@@ -360,15 +383,61 @@ export const zweApi = {
     if (!res?.success || !res.token) {
       throw new ZweApiError(res?.message ?? "Invalid email or password.", 401);
     }
-    const role: UserRole =
-      res.role === "RECEIVER" ? "CLIENT" : res.role === "PROVIDER" ? "PROVIDER" : res.role === "ADMIN" ? "ADMIN" : "PUBLIC";
     return {
-      role,
+      role: toRole(res.role),
+      name: res.name ?? res.displayName ?? undefined,
       providerId: res.providerId ?? undefined,
       clientId: res.receiverId ?? undefined,
       verificationStatus: res.verificationStatus ?? undefined,
       accountStatus: res.accountStatus ?? undefined,
       token: res.token,
+    };
+  },
+
+  /**
+   * POST auth/register. The handler validates name, email, password (8+)
+   * and an account type of PROVIDER or CLIENT. The organisation type is sent
+   * under the names a provider or receiver row would use.
+   */
+  async register(input: RegisterPayload): Promise<{ message: string; login?: ApiLogin }> {
+    const isProvider = input.accountType === "PROVIDER";
+    const res = await request<ApiLoginResponse & { message?: string }>("auth/register", {
+      method: "POST",
+      body: JSON.stringify({
+        account_type: input.accountType,
+        accountType: input.accountType,
+        role: input.accountType,
+        name: input.name,
+        email: input.email,
+        password: input.password,
+        phone: input.phone || null,
+        address: input.address || null,
+        sub_type: input.subType,
+        subType: input.subType,
+        ...(isProvider
+          ? { business_type: input.subType, business_name: input.name }
+          : { receiver_type: input.subType, client_type: input.subType, org_name: input.name }),
+      }),
+      fallbackError: "Registration failed. Please check your details and try again.",
+    });
+    if (res && res.success === false) {
+      throw new ZweApiError(res.message ?? "Registration failed.", 400);
+    }
+    return {
+      message:
+        res?.message ??
+        "Registration submitted. Your account will go live once an admin verifies it.",
+      login: res?.token
+        ? {
+            role: toRole(res.role ?? input.accountType),
+            name: res.name ?? input.name,
+            providerId: res.providerId ?? undefined,
+            clientId: res.receiverId ?? undefined,
+            verificationStatus: res.verificationStatus ?? undefined,
+            accountStatus: res.accountStatus ?? undefined,
+            token: res.token,
+          }
+        : undefined,
     };
   },
 

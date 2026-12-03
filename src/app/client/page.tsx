@@ -11,7 +11,7 @@ import { ClaimModal } from "@/components/ClaimModal";
 import { QrCodeBox } from "@/components/QrCodeBox";
 
 export default function ClientPage() {
-  const { session, loginAsDemo, foodItems, claims, getProviderById, getFoodById } = useZwe();
+  const { session, loginAsDemo, demoMode, foodItems, claims, getProviderById, getFoodById } = useZwe();
   const [tab, setTab] = useState<"claims" | "nearby">("claims");
   const [selectedFood, setSelectedFood] = useState<FoodItem | null>(null);
 
@@ -43,20 +43,24 @@ export default function ClientPage() {
           This area requires a verified <strong>CLIENT</strong> account (IS_CLIENT).
         </p>
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => loginAsDemo("kitchen@demo.example")}
-          >
-            Demo Login: Demo Community Kitchen (Pamplemousses)
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => loginAsDemo("shelter@demo.example")}
-          >
-            Demo Login: Demo Shelter (Port Louis)
-          </button>
+          {demoMode && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => loginAsDemo("kitchen@demo.example")}
+            >
+              Demo Login: Demo Community Kitchen (Pamplemousses)
+            </button>
+          )}
+          {demoMode && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => loginAsDemo("shelter@demo.example")}
+            >
+              Demo Login: Demo Shelter (Port Louis)
+            </button>
+          )}
           <Link href="/login" className="btn btn-secondary">
             Go to Full Login Page
           </Link>

@@ -17,7 +17,8 @@ type RoleTab = "CLIENT" | "PROVIDER" | "ADMIN";
 
 export default function LoginPage() {
   const router = useRouter();
-  const { loginAsDemo, loginAsAdmin, loginWithPassword, registerAccount, apiStatus } = useZwe();
+  const { loginAsDemo, loginAsAdmin, loginWithPassword, registerAccount, apiStatus, demoMode } =
+    useZwe();
 
   // Role tab state
   const [roleTab, setRoleTab] = useState<RoleTab>("CLIENT");
@@ -37,6 +38,8 @@ export default function LoginPage() {
   const [regEmail, setRegEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [address, setAddress] = useState("");
+  const [regPassword, setRegPassword] = useState("");
+  const [registering, setRegistering] = useState(false);
   const [regResult, setRegResult] = useState<{ ok: boolean; message: string } | null>(null);
 
   const isIndividual = roleTab === "CLIENT" && subType === "INDIVIDUAL";
@@ -44,7 +47,7 @@ export default function LoginPage() {
   const handleAdminSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setAdminError("");
-    if (adminPassword) {
+    if (adminPassword || !demoMode) {
       setSigningIn(true);
       const res = await loginWithPassword(adminEmail, adminPassword);
       setSigningIn(false);
@@ -64,11 +67,11 @@ export default function LoginPage() {
     router.push("/admin");
   };
 
-  /** With a password, sign in against Oracle; without one, use a demo account. */
+  /** Live: always sign in against Oracle. Offline: no password means a demo account. */
   const handleVerifiedSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setSignInError("");
-    if (signInPassword) {
+    if (signInPassword || !demoMode) {
       setSigningIn(true);
       const res = await loginWithPassword(signInEmail, signInPassword);
       setSigningIn(false);
@@ -88,30 +91,43 @@ export default function LoginPage() {
     router.push(roleTab === "PROVIDER" ? "/provider" : "/client");
   };
 
-  const handleRegister = (e: React.FormEvent) => {
+  const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (roleTab === "ADMIN") return;
+    if (roleTab === "ADMIN" || registering) return;
+    setRegResult(null);
 
     const resolvedName = isIndividual
       ? regEmail.split("@")[0] || "Individual"
       : orgName;
 
-    const res = registerAccount({
+    setRegistering(true);
+    const res = await registerAccount({
       accountType: roleTab,
       name: resolvedName,
       subType,
       email: regEmail,
       phone,
       address,
+      password: regPassword,
     });
+    setRegistering(false);
     setRegResult(res);
     if (res.ok) {
       setOrgName("");
       setRegEmail("");
       setPhone("");
       setAddress("");
+      setRegPassword("");
+      if (res.redirect) router.push(res.redirect);
     }
   };
+
+  const statusNote =
+    apiStatus === "live"
+      ? "Connected to the live Oracle database."
+      : apiStatus === "loading"
+      ? "Connecting to the Oracle database…"
+      : "The Oracle database is unreachable, so the app is using local demo accounts. Leave the password empty to use one.";
 
   return (
     <div style={{ maxWidth: 560, margin: "0 auto" }}>
@@ -134,7 +150,7 @@ export default function LoginPage() {
         </h1>
         <p className="section-subtitle" style={{ marginBottom: 18 }}>
           {roleTab === "ADMIN" ? (
-            "Enter your admin email address to sign in and verify accounts."
+            "Sign in with your administrator email and password to verify accounts."
           ) : (
             <>
               New accounts start as <span className="zwe-chip zwe-chip--pending">Pending</span> and go
@@ -219,10 +235,11 @@ export default function LoginPage() {
                   id="admin-password"
                   type="password"
                   className="form-control"
-                  placeholder="Password (optional for demo)"
+                  placeholder={demoMode ? "Password (optional for demo)" : "Password"}
                   autoComplete="current-password"
                   value={adminPassword}
                   onChange={(e) => setAdminPassword(e.target.value)}
+                  required={!demoMode}
                 />
               </div>
             </div>
@@ -231,6 +248,9 @@ export default function LoginPage() {
               <KeyRound size={17} aria-hidden="true" />
               {signingIn ? "Signing in…" : "Sign in as Admin"}
             </button>
+            <p className="form-hint" style={{ margin: 0, fontSize: "0.82rem", color: "var(--zwe-charcoal-500)" }}>
+              {statusNote}
+            </p>
           </form>
         ) : (
           /* Client / Provider: Registration form */
@@ -335,8 +355,25 @@ export default function LoginPage() {
               />
             </div>
 
-            <button type="submit" className="btn btn-primary btn-block">
-              Submit for verification
+            <div className="form-group">
+              <label htmlFor="reg-password" className="form-label">
+                Password *
+              </label>
+              <input
+                id="reg-password"
+                type="password"
+                className="form-control"
+                placeholder="At least 8 characters"
+                autoComplete="new-password"
+                minLength={8}
+                value={regPassword}
+                onChange={(e) => setRegPassword(e.target.value)}
+                required={!demoMode}
+              />
+            </div>
+
+            <button type="submit" className="btn btn-primary btn-block" disabled={registering}>
+              {registering ? "Submitting…" : "Submit for verification"}
             </button>
           </form>
         )}
@@ -365,7 +402,7 @@ export default function LoginPage() {
                   type="email"
                   className="form-control"
                   placeholder={
-                    roleTab === "PROVIDER"
+                    demoMode && roleTab === "PROVIDER"
                       ? "hotel@demo.example"
                       : "your-verified-email@example.com"
                   }
@@ -383,10 +420,11 @@ export default function LoginPage() {
                   id="verified-password"
                   type="password"
                   className="form-control"
-                  placeholder="Password (optional)"
+                  placeholder={demoMode ? "Password (optional for demo)" : "Password"}
                   autoComplete="current-password"
                   value={signInPassword}
                   onChange={(e) => setSignInPassword(e.target.value)}
+                  required={!demoMode}
                 />
               </div>
               <button
@@ -400,11 +438,7 @@ export default function LoginPage() {
               </button>
             </form>
             <p style={{ margin: "10px 0 0", fontSize: "0.82rem", color: "var(--zwe-charcoal-500)" }}>
-              {apiStatus === "live"
-                ? "Connected to the live Oracle database. Accounts with a password sign in for real; demo accounts stay local."
-                : apiStatus === "loading"
-                ? "Connecting to the Oracle database…"
-                : "The Oracle database is unreachable, so only the demo accounts work right now."}
+              {statusNote}
             </p>
           </>
         )}

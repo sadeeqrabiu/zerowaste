@@ -20,6 +20,8 @@ const API_BASE = (
 const SLASH_TEMPLATES = new Set(["food", "claims"]);
 
 export const dynamic = "force-dynamic";
+// Oracle can take 5-15s to answer; give serverless hosts (e.g. Vercel) room to wait.
+export const maxDuration = 30;
 
 async function forward(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
   const { path } = await ctx.params;
@@ -38,19 +40,36 @@ async function forward(req: NextRequest, ctx: { params: Promise<{ path: string[]
   if (contentType) headers.set("Content-Type", contentType);
 
   const hasBody = req.method !== "GET" && req.method !== "HEAD";
+  const body = hasBody ? await req.text() : undefined;
+
+  // Autonomous DB sometimes drops the connection; GETs are safe to retry once.
+  const attempts = req.method === "GET" ? 2 : 1;
+  const send = async (attempt: number): Promise<Response> => {
+    try {
+      return await fetch(target, {
+        method: req.method,
+        headers,
+        body,
+        cache: "no-store",
+        redirect: "manual",
+        signal: AbortSignal.timeout(25_000),
+      });
+    } catch (err) {
+      const cause = err instanceof Error ? (err.cause as { code?: string } | undefined)?.code ?? err.message : err;
+      console.error(`[zwe-proxy] ${req.method} ${path.join("/")} failed (attempt ${attempt}): ${cause}`);
+      if (attempt < attempts && !(err instanceof Error && err.name === "TimeoutError")) {
+        await new Promise((r) => setTimeout(r, 400));
+        return send(attempt + 1);
+      }
+      throw err;
+    }
+  };
 
   try {
-    const upstream = await fetch(target, {
-      method: req.method,
-      headers,
-      body: hasBody ? await req.text() : undefined,
-      cache: "no-store",
-      redirect: "manual",
-      signal: AbortSignal.timeout(25_000),
-    });
+    const upstream = await send(1);
 
-    const body = await upstream.text();
-    return new Response(body, {
+    const text = await upstream.text();
+    return new Response(text, {
       status: upstream.status,
       headers: {
         "Content-Type": upstream.headers.get("content-type") ?? "application/json",

@@ -9,6 +9,7 @@ export default function AdminPage() {
   const {
     session,
     loginAsDemo,
+    demoMode,
     providers,
     clients,
     foodItems,
@@ -26,13 +27,15 @@ export default function AdminPage() {
           This area requires an <strong>ADMIN</strong> account (IS_ADMIN).
         </p>
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => loginAsDemo("admin@zerowaste.mu")}
-          >
-            Demo Login: Platform Admin
-          </button>
+          {demoMode && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => loginAsDemo("admin@zerowaste.mu")}
+            >
+              Demo Login: Platform Admin
+            </button>
+          )}
           <Link href="/login" className="btn btn-secondary">
             Go to Full Login Page
           </Link>

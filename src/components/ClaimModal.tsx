@@ -14,7 +14,7 @@ interface ClaimModalProps {
 }
 
 export function ClaimModal({ item, onClose }: ClaimModalProps) {
-  const { session, loginAsDemo, claimFood, getProviderById } = useZwe();
+  const { session, loginAsDemo, demoMode, claimFood, getProviderById } = useZwe();
   const [qty, setQty] = useState<string>(item ? String(Math.min(10, item.qty_left_kg)) : "5");
   const [error, setError] = useState<string>("");
   const [createdClaim, setCreatedClaim] = useState<Claim | null>(null);
@@ -116,27 +116,31 @@ export function ClaimModal({ item, onClose }: ClaimModalProps) {
             </div>
 
             <p style={{ margin: 0, fontSize: "0.9rem" }}>
-              Quick demo login as a verified Client to continue claiming{" "}
-              <strong>{item.food_name}</strong>:
+              {demoMode ? "Quick demo login as a verified Client to continue claiming" : "Sign in with a verified Client account to claim"}{" "}
+              <strong>{item.food_name}</strong>{demoMode ? ":" : "."}
             </p>
 
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <button
-                type="button"
-                className="btn btn-primary btn-block"
-                onClick={() => loginAsDemo("kitchen@demo.example")}
-              >
-                Continue as Demo Community Kitchen (Pamplemousses)
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-block"
-                onClick={() => loginAsDemo("shelter@demo.example")}
-              >
-                Continue as Demo Shelter (Port Louis)
-              </button>
+              {demoMode && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-block"
+                  onClick={() => loginAsDemo("kitchen@demo.example")}
+                >
+                  Continue as Demo Community Kitchen (Pamplemousses)
+                </button>
+              )}
+              {demoMode && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-block"
+                  onClick={() => loginAsDemo("shelter@demo.example")}
+                >
+                  Continue as Demo Shelter (Port Louis)
+                </button>
+              )}
               <Link href="/login" className="btn btn-secondary btn-block" onClick={onClose}>
-                Go to Full Login / Sign-up Page
+                {demoMode ? "Go to Full Login / Sign-up Page" : "Sign in or register"}
               </Link>
             </div>
           </div>

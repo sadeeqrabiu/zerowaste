@@ -48,7 +48,7 @@ function Brand({ subtitle = true }: { subtitle?: boolean }) {
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { session, logout } = useZwe();
+  const { session, logout, apiStatus, refreshLiveData } = useZwe();
 
   const roleLink =
     session?.role === "PROVIDER"
@@ -137,7 +137,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </header>
 
       <main id="main-content" className="main-content" tabIndex={-1}>
-        <div className="container">{children}</div>
+        <div className="container">
+          {apiStatus === "offline" && (
+            <div
+              className="alert alert-warning"
+              role="status"
+              style={{ marginBottom: 18, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}
+            >
+              <span style={{ flex: "1 1 260px" }}>
+                <strong>Showing demo data.</strong> The Zero Waste Exchange database isn&apos;t
+                answering, so nothing here is live. The app keeps retrying in the background.
+              </span>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => refreshLiveData()}>
+                Retry now
+              </button>
+            </div>
+          )}
+          {children}
+        </div>
       </main>
 
       <footer className="site-footer">
