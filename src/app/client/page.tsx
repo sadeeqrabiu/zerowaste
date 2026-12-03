@@ -11,7 +11,7 @@ import { ClaimModal } from "@/components/ClaimModal";
 import { QrCodeBox } from "@/components/QrCodeBox";
 
 export default function ClientPage() {
-  const { session, loginAsDemo, foodItems, claims, getProviderById, getFoodById } = useZwe();
+  const { session, loginAsDemo, demoMode, foodItems, claims, getProviderById, getFoodById } = useZwe();
   const [tab, setTab] = useState<"claims" | "nearby">("claims");
   const [selectedFood, setSelectedFood] = useState<FoodItem | null>(null);
 
@@ -43,20 +43,24 @@ export default function ClientPage() {
           This area requires a verified <strong>CLIENT</strong> account (IS_CLIENT).
         </p>
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => loginAsDemo("kitchen@demo.example")}
-          >
-            Demo Login: Demo Community Kitchen (Pamplemousses)
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => loginAsDemo("shelter@demo.example")}
-          >
-            Demo Login: Demo Shelter (Port Louis)
-          </button>
+          {demoMode && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => loginAsDemo("kitchen@demo.example")}
+            >
+              Demo Login: Demo Community Kitchen (Pamplemousses)
+            </button>
+          )}
+          {demoMode && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => loginAsDemo("shelter@demo.example")}
+            >
+              Demo Login: Demo Shelter (Port Louis)
+            </button>
+          )}
           <Link href="/login" className="btn btn-secondary">
             Go to Full Login Page
           </Link>
@@ -122,15 +126,20 @@ export default function ClientPage() {
               {myClaims.map((claim) => {
                 const food = getFoodById(claim.food_id);
                 const provider = food ? getProviderById(food.provider_id) : undefined;
+                // API claims carry their own snapshot, so fully-claimed listings still render
+                const foodName = food?.food_name || claim.food_name || `Food #${claim.food_id}`;
+                const providerName = provider?.business_name || claim.provider_name;
+                const pickupAddress = food?.pickup_address || claim.pickup_address;
+                const pickupDeadline = food?.pickup_deadline || claim.pickup_deadline;
                 return (
                   <article key={claim.claim_id} className="panel" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
                       <div>
                         <h2 style={{ margin: 0, fontSize: "1.05rem", color: "var(--zwe-charcoal-900)" }}>
-                          {food?.food_name || `Food #${claim.food_id}`}
+                          {foodName}
                         </h2>
                         <div style={{ fontSize: "0.84rem", color: "var(--zwe-charcoal-500)", marginTop: 2 }}>
-                          {provider?.business_name} ·{" "}
+                          {providerName && <>{providerName} ·{" "}</>}
                           <strong>
                             {claim.qty_kg} {food?.unit === "item" ? "items" : "kg"}
                           </strong>
@@ -153,20 +162,28 @@ export default function ClientPage() {
                       <QrCodeBox code={claim.pickup_code} size={185} />
                     ) : (
                       <div className="alert alert-success">
-                        Collected on {formatMauritiusTime(claim.collected_at || claim.claimed_at)} (Code:{" "}
-                        <code>{claim.pickup_code}</code>)
+                        Collected on {formatMauritiusTime(claim.collected_at || claim.claimed_at)}
+                        {claim.pickup_code && (
+                          <>
+                            {" "}(Code: <code>{claim.pickup_code}</code>)
+                          </>
+                        )}
                       </div>
                     )}
 
-                    {food && (
+                    {(pickupAddress || pickupDeadline) && (
                       <div style={{ fontSize: "0.84rem", color: "var(--zwe-charcoal-500)" }}>
-                        <div className="meta-row">
-                          <MapPin size={14} aria-hidden="true" />
-                          <span>{food.pickup_address}</span>
-                        </div>
-                        <div style={{ marginTop: 4 }}>
-                          Deadline: {formatMauritiusTime(food.pickup_deadline)} (MUT)
-                        </div>
+                        {pickupAddress && (
+                          <div className="meta-row">
+                            <MapPin size={14} aria-hidden="true" />
+                            <span>{pickupAddress}</span>
+                          </div>
+                        )}
+                        {pickupDeadline && (
+                          <div style={{ marginTop: 4 }}>
+                            Deadline: {formatMauritiusTime(pickupDeadline)} (MUT)
+                          </div>
+                        )}
                       </div>
                     )}
                   </article>

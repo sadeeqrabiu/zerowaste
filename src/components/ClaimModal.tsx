@@ -14,10 +14,11 @@ interface ClaimModalProps {
 }
 
 export function ClaimModal({ item, onClose }: ClaimModalProps) {
-  const { session, loginAsDemo, claimFood, getProviderById } = useZwe();
+  const { session, loginAsDemo, demoMode, claimFood, getProviderById } = useZwe();
   const [qty, setQty] = useState<string>(item ? String(Math.min(10, item.qty_left_kg)) : "5");
   const [error, setError] = useState<string>("");
   const [createdClaim, setCreatedClaim] = useState<Claim | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   if (!item) return null;
 
@@ -26,7 +27,7 @@ export function ClaimModal({ item, onClose }: ClaimModalProps) {
   const unitPlural = unit === "item" ? "items" : "kg";
   const stepVal = unit === "item" ? 1 : 0.5;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
     const parsed = parseFloat(qty);
@@ -34,7 +35,10 @@ export function ClaimModal({ item, onClose }: ClaimModalProps) {
       setError("Enter a valid quantity in kilograms.");
       return;
     }
-    const res = claimFood(item.food_id, parsed);
+    if (submitting) return;
+    setSubmitting(true);
+    const res = await claimFood(item.food_id, parsed);
+    setSubmitting(false);
     if (!res.ok) {
       setError(res.error || "Could not claim this listing.");
       return;
@@ -112,27 +116,31 @@ export function ClaimModal({ item, onClose }: ClaimModalProps) {
             </div>
 
             <p style={{ margin: 0, fontSize: "0.9rem" }}>
-              Quick demo login as a verified Client to continue claiming{" "}
-              <strong>{item.food_name}</strong>:
+              {demoMode ? "Quick demo login as a verified Client to continue claiming" : "Sign in with a verified Client account to claim"}{" "}
+              <strong>{item.food_name}</strong>{demoMode ? ":" : "."}
             </p>
 
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <button
-                type="button"
-                className="btn btn-primary btn-block"
-                onClick={() => loginAsDemo("kitchen@demo.example")}
-              >
-                Continue as Demo Community Kitchen (Pamplemousses)
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-block"
-                onClick={() => loginAsDemo("shelter@demo.example")}
-              >
-                Continue as Demo Shelter (Port Louis)
-              </button>
+              {demoMode && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-block"
+                  onClick={() => loginAsDemo("kitchen@demo.example")}
+                >
+                  Continue as Demo Community Kitchen (Pamplemousses)
+                </button>
+              )}
+              {demoMode && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-block"
+                  onClick={() => loginAsDemo("shelter@demo.example")}
+                >
+                  Continue as Demo Shelter (Port Louis)
+                </button>
+              )}
               <Link href="/login" className="btn btn-secondary btn-block" onClick={onClose}>
-                Go to Full Login / Sign-up Page
+                {demoMode ? "Go to Full Login / Sign-up Page" : "Sign in or register"}
               </Link>
             </div>
           </div>
@@ -212,8 +220,8 @@ export function ClaimModal({ item, onClose }: ClaimModalProps) {
             {error && <div className="alert alert-error">{error}</div>}
 
             <div style={{ display: "flex", gap: 10 }}>
-              <button type="submit" className="btn btn-primary btn-block">
-                Confirm Claim &amp; Generate QR
+              <button type="submit" className="btn btn-primary btn-block" disabled={submitting}>
+                {submitting ? "Reserving…" : <>Confirm Claim &amp; Generate QR</>}
               </button>
               <button type="button" className="btn btn-secondary" onClick={onClose}>
                 Cancel

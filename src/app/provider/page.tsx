@@ -22,6 +22,7 @@ export default function ProviderPage() {
   const {
     session,
     loginAsDemo,
+    demoMode,
     foodItems,
     claims,
     createListing,
@@ -142,20 +143,24 @@ export default function ProviderPage() {
           This area requires a verified <strong>PROVIDER</strong> account (IS_PROVIDER).
         </p>
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => loginAsDemo("hotel@demo.example")}
-          >
-            Demo Login: Demo Beach Hotel (Grand Baie)
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => loginAsDemo("bakery@demo.example")}
-          >
-            Demo Login: Demo Bakery (Curepipe)
-          </button>
+          {demoMode && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => loginAsDemo("hotel@demo.example")}
+            >
+              Demo Login: Demo Beach Hotel (Grand Baie)
+            </button>
+          )}
+          {demoMode && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => loginAsDemo("bakery@demo.example")}
+            >
+              Demo Login: Demo Bakery (Curepipe)
+            </button>
+          )}
           <Link href="/login" className="btn btn-secondary">
             Go to Full Login Page
           </Link>
@@ -214,16 +219,18 @@ export default function ProviderPage() {
     setTab("listings");
   };
 
-  const verifyCode = (code: string) => {
+  const verifyCode = async (code: string) => {
     setScanMsg(null);
-    const res = confirmPickup(code);
+    const res = await confirmPickup(code);
     if (!res.ok) {
       setScanMsg({ type: "error", text: res.error || "Invalid code." });
       return;
     }
     setScanMsg({
       type: "success",
-      text: `Pickup confirmed! ${res.claim?.qty_kg} kg marked as COLLECTED and added to the Impact Dashboard.`,
+      text: res.claim
+        ? `Pickup confirmed! ${res.claim.qty_kg} kg marked as COLLECTED and added to the Impact Dashboard.`
+        : "Pickup confirmed! The claim is marked as COLLECTED and added to the Impact Dashboard.",
     });
     setPickupCode("");
   };
@@ -408,7 +415,14 @@ export default function ProviderPage() {
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"
-                          onClick={() => cancelListing(item.food_id)}
+                          onClick={() => {
+                            const res = cancelListing(item.food_id);
+                            setFormMsg(
+                              res.ok
+                                ? { type: "success", text: `"${item.food_name}" was cancelled.` }
+                                : { type: "error", text: res.error || "Could not cancel listing." }
+                            );
+                          }}
                         >
                           <XCircle size={15} aria-hidden="true" />
                           Cancel

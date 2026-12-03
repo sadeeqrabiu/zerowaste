@@ -1,6 +1,14 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   AccessibilitySettings,
   Claim,
@@ -14,6 +22,7 @@ import {
   VerificationStatus,
 } from "@/types/zwe";
 import { generatePickupCode, IMPACT_ASSUMPTIONS } from "@/lib/geo";
+import { zweApi, ApiLogin, ImpactBreakdown, LiveImpact } from "@/lib/zweApi";
 
 const STORAGE_KEY = "zwe_state_v1";
 const A11Y_STORAGE_KEY = "zwe_a11y_v1";
@@ -280,7 +289,18 @@ interface RegisterInput {
   email: string;
   phone: string;
   address: string;
+  /** Required by Oracle `auth/register` (8+ characters). */
+  password?: string;
 }
+
+const LIVE_ONLY_MSG =
+  "Demo accounts are switched off while the app is connected to the live database. Sign in with your email and password.";
+const NOT_IN_API_MSG =
+  "This isn't connected to the database yet, so nothing was changed. Ask the backend team for a listings endpoint.";
+
+/** Statuses the backend may send that should block sign-in. */
+const BLOCKED_VERIFICATION = ["PENDING", "REJECTED", "SUSPENDED"];
+const BLOCKED_ACCOUNT = ["PENDING", "SUSPENDED", "DISABLED", "LOCKED", "INACTIVE", "BLOCKED", "REJECTED"];
 
 interface ZweContextValue {
   providers: Provider[];
@@ -295,18 +315,32 @@ interface ZweContextValue {
     co2eAvoided: number;
     collections: number;
   };
+  /** "live" once the Oracle API answered; "offline" means local demo data. */
+  apiStatus: "loading" | "live" | "offline";
+  /** Per-category and monthly impact from the API (null in demo mode). */
+  impactBreakdown: ImpactBreakdown | null;
+  refreshLiveData: () => Promise<void>;
+  /** True only when the API is unreachable and the local demo data is in use. */
+  demoMode: boolean;
   loginAsDemo: (email: string) => { ok: boolean; error?: string };
   loginAsAdmin: (email: string) => { ok: boolean; error?: string };
+  loginWithPassword: (
+    email: string,
+    password: string
+  ) => Promise<{ ok: boolean; error?: string; redirect?: string }>;
   logout: () => void;
-  registerAccount: (input: RegisterInput) => { ok: boolean; message: string };
+  registerAccount: (input: RegisterInput) => Promise<{ ok: boolean; message: string; redirect?: string }>;
   createListing: (input: NewListingInput) => { ok: boolean; error?: string; food?: FoodItem };
   updateListing: (
     foodId: number,
     patch: Partial<Omit<FoodItem, "food_id" | "provider_id" | "created_at">>
   ) => { ok: boolean; error?: string };
-  cancelListing: (foodId: number) => void;
-  claimFood: (foodId: number, qtyKg: number) => { ok: boolean; error?: string; claim?: Claim };
-  confirmPickup: (pickupCode: string) => { ok: boolean; error?: string; claim?: Claim };
+  cancelListing: (foodId: number) => { ok: boolean; error?: string };
+  claimFood: (
+    foodId: number,
+    qtyKg: number
+  ) => Promise<{ ok: boolean; error?: string; claim?: Claim }>;
+  confirmPickup: (pickupCode: string) => Promise<{ ok: boolean; error?: string; claim?: Claim }>;
   setVerificationStatus: (
     kind: "PROVIDER" | "CLIENT",
     id: number,
@@ -329,6 +363,101 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<SessionUser | null>(null);
   const [a11y, setA11y] = useState<AccessibilitySettings>(DEFAULT_A11Y);
   const [hydrated, setHydrated] = useState(false);
+
+  // Live Oracle data (not persisted; refetched on load)
+  const [apiStatus, setApiStatus] = useState<"loading" | "live" | "offline">("loading");
+  const [liveFood, setLiveFood] = useState<FoodItem[]>([]);
+  const [liveProviders, setLiveProviders] = useState<Provider[]>([]);
+  const [liveImpact, setLiveImpact] = useState<LiveImpact | null>(null);
+  const [impactBreakdown, setImpactBreakdown] = useState<ImpactBreakdown | null>(null);
+  const [apiClaims, setApiClaims] = useState<Claim[]>([]);
+
+  const isLive = apiStatus === "live";
+  const demoMode = apiStatus === "offline";
+  const isApiSession = session?.source === "api" && !!session.token;
+
+  // Connected to Oracle: drop any demo session left in localStorage
+  useEffect(() => {
+    if (isLive && session && session.source !== "api") setSession(null);
+  }, [isLive, session]);
+  const activeFood = isLive ? liveFood : foodItems;
+  const setActiveFood = isLive ? setLiveFood : setFoodItems;
+
+  // One shared request at a time (React dev mode runs effects twice)
+  const inFlight = useRef<Promise<boolean> | null>(null);
+
+  const loadLive = useCallback((): Promise<boolean> => {
+    if (inFlight.current) return inFlight.current;
+    inFlight.current = (async () => {
+      try {
+        const [{ food, providers: derived }, impactRes] = await Promise.all([
+          zweApi.listFood(),
+          zweApi.impact().catch(() => null),
+        ]);
+        setLiveFood(food);
+        setLiveProviders(derived);
+        if (impactRes) {
+          setLiveImpact(impactRes.summary);
+          setImpactBreakdown(impactRes.breakdown);
+        }
+        setApiStatus("live");
+        return true;
+      } catch {
+        return false;
+      } finally {
+        inFlight.current = null;
+      }
+    })();
+    return inFlight.current;
+  }, []);
+
+  const refreshLiveData = useCallback(async () => {
+    await loadLive();
+  }, [loadLive]);
+
+  // First load: retry a few times before falling back to demo data, because
+  // Oracle can be slow to wake up or drop a connection.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      for (const delay of [0, 2000, 5000]) {
+        if (delay) await new Promise((r) => setTimeout(r, delay));
+        if (cancelled) return;
+        if (await loadLive()) return;
+      }
+      if (!cancelled) setApiStatus((prev) => (prev === "live" ? prev : "offline"));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadLive]);
+
+  // While offline, keep trying to reconnect in the background
+  useEffect(() => {
+    if (apiStatus !== "offline") return;
+    const id = setInterval(() => {
+      loadLive();
+    }, 30_000);
+    return () => clearInterval(id);
+  }, [apiStatus, loadLive]);
+
+  // Load the signed-in receiver's claims from Oracle
+  const refreshMyClaims = useCallback(async () => {
+    if (session?.source !== "api" || !session.token || session.role !== "CLIENT") return;
+    try {
+      setApiClaims(await zweApi.myClaims(session.token, session.client_id ?? 0));
+    } catch {
+      // receiver/me/claims unavailable: keep the claims made this session
+    }
+  }, [session]);
+
+  useEffect(() => {
+    if (!isApiSession) {
+      setApiClaims([]);
+      return;
+    }
+    refreshMyClaims();
+  }, [isApiSession, refreshMyClaims]);
 
   // Hydrate from localStorage
   useEffect(() => {
@@ -384,7 +513,7 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
   }, [a11y, hydrated]);
 
   // Live impact counters — ONLY COLLECTED claims count (Decision 4)
-  const impact = useMemo(() => {
+  const localImpact = useMemo(() => {
     const collected = claims.filter((c) => c.status === "COLLECTED");
     const kgDiverted =
       Math.round(collected.reduce((sum, c) => sum + c.qty_kg, 0) * 10) / 10;
@@ -399,10 +528,14 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
     };
   }, [claims]);
 
+  const impact = isLive && liveImpact ? liveImpact : localImpact;
+
   const loginAsDemo = (email: string): { ok: boolean; error?: string } => {
+    if (!demoMode) return { ok: false, error: LIVE_ONLY_MSG };
     const normalized = email.trim().toLowerCase();
     if (["admin@zerowaste.mu", "admin", "aman", "tooshar"].includes(normalized)) {
       setSession({
+        source: "demo",
         role: "ADMIN",
         email: "admin@zerowaste.mu",
         name: "Platform Admin",
@@ -419,6 +552,7 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
         };
       }
       setSession({
+        source: "demo",
         role: "PROVIDER",
         email: provider.email,
         name: provider.business_name,
@@ -438,6 +572,7 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
         };
       }
       setSession({
+        source: "demo",
         role: "CLIENT",
         email: client.email,
         name: client.org_name,
@@ -455,11 +590,13 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
   };
 
   const loginAsAdmin = (email: string): { ok: boolean; error?: string } => {
+    if (!demoMode) return { ok: false, error: LIVE_ONLY_MSG };
     const normalized = email.trim().toLowerCase();
     if (!normalized || !normalized.includes("@")) {
       return { ok: false, error: "Please enter a valid admin email address." };
     }
     setSession({
+      source: "demo",
       role: "ADMIN",
       email: normalized,
       name: "Platform Admin",
@@ -467,10 +604,95 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
     return { ok: true };
   };
 
-  const logout = () => setSession(null);
+  const logout = () => {
+    setSession(null);
+    setApiClaims([]);
+  };
 
-  const registerAccount = (input: RegisterInput) => {
+  /** Turns an Oracle login (or register) response into a session. */
+  const startApiSession = (res: ApiLogin, email: string) => {
+    const account = res.accountStatus?.toUpperCase();
+    if (account && BLOCKED_ACCOUNT.includes(account)) {
+      return {
+        ok: false,
+        error:
+          account === "PENDING"
+            ? "This account is pending. An Admin must verify it before you can sign in."
+            : `This account is ${account.toLowerCase()}.`,
+      };
+    }
+    const verification = res.verificationStatus?.toUpperCase();
+    if (res.role !== "ADMIN" && verification && BLOCKED_VERIFICATION.includes(verification)) {
+      return {
+        ok: false,
+        error: `This account is ${verification.toLowerCase()}. An Admin must verify it first.`,
+      };
+    }
+    if (res.role === "PUBLIC") {
+      return { ok: false, error: "This account has no Provider, Client or Admin role yet." };
+    }
+    const provider =
+      res.providerId != null ? liveProviders.find((p) => p.provider_id === res.providerId) : undefined;
+    setSession({
+      source: "api",
+      token: res.token,
+      role: res.role,
+      email,
+      name: res.name || provider?.business_name || email.split("@")[0],
+      provider_id: res.providerId,
+      client_id: res.clientId,
+      latitude: provider?.latitude,
+      longitude: provider?.longitude,
+    });
+    const redirect =
+      res.role === "ADMIN" ? "/admin" : res.role === "PROVIDER" ? "/provider" : "/client";
+    return { ok: true, redirect };
+  };
+
+  /** Real sign-in against Oracle `auth/login`. */
+  const loginWithPassword = async (email: string, password: string) => {
+    const normalized = email.trim().toLowerCase();
+    if (!normalized || !password) {
+      return { ok: false, error: "Enter your email and password." };
+    }
+    try {
+      const res = await zweApi.login(normalized, password);
+      return startApiSession(res, normalized);
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : "Sign-in failed." };
+    }
+  };
+
+  const registerAccount = async (
+    input: RegisterInput
+  ): Promise<{ ok: boolean; message: string; redirect?: string }> => {
     const normalized = input.email.trim().toLowerCase();
+
+    if (!demoMode) {
+      try {
+        const res = await zweApi.register({
+          accountType: input.accountType,
+          name: input.name.trim(),
+          email: normalized,
+          password: input.password ?? "",
+          subType: input.subType,
+          phone: input.phone.trim(),
+          address: input.address.trim(),
+        });
+        // If the backend signs the new account straight in, start the session
+        if (res.login) {
+          const started = startApiSession(res.login, normalized);
+          if (started.ok) return { ok: true, message: res.message, redirect: started.redirect };
+        }
+        return { ok: true, message: res.message };
+      } catch (err) {
+        return {
+          ok: false,
+          message: err instanceof Error ? err.message : "Registration failed.",
+        };
+      }
+    }
+
     const exists =
       providers.some((p) => p.email.toLowerCase() === normalized) ||
       clients.some((c) => c.email.toLowerCase() === normalized);
@@ -521,6 +743,7 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
     if (!session || session.role !== "PROVIDER" || !session.provider_id) {
       return { ok: false, error: "Only verified providers can create listings." };
     }
+    if (isLive) return { ok: false, error: NOT_IN_API_MSG };
     const unit = input.unit || "kg";
     if (input.qty_total_kg <= 0) {
       return { ok: false, error: `Quantity must be greater than 0 ${unit === "item" ? "items" : "kg"}.` };
@@ -529,7 +752,7 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
       return { ok: false, error: `Discounted listings require a price above Rs 0/${unit}.` };
     }
 
-    const nextId = Math.max(0, ...foodItems.map((f) => f.food_id)) + 1;
+    const nextId = Math.max(0, ...activeFood.map((f) => f.food_id)) + 1;
     const food: FoodItem = {
       food_id: nextId,
       provider_id: session.provider_id,
@@ -550,7 +773,7 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
       created_at: new Date().toISOString(),
     };
 
-    setFoodItems((prev) => [food, ...prev]);
+    setActiveFood((prev) => [food, ...prev]);
     return { ok: true, food };
   };
 
@@ -561,7 +784,8 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
     if (!session || session.role !== "PROVIDER" || !session.provider_id) {
       return { ok: false, error: "Only verified providers can edit listings." };
     }
-    const existing = foodItems.find(
+    if (isLive) return { ok: false, error: NOT_IN_API_MSG };
+    const existing = activeFood.find(
       (f) => f.food_id === foodId && f.provider_id === session.provider_id
     );
     if (!existing) {
@@ -574,7 +798,7 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
       return { ok: false, error: "Discounted listings require a price above Rs 0/kg." };
     }
 
-    setFoodItems((prev) =>
+    setActiveFood((prev) =>
       prev.map((f) =>
         f.food_id === foodId
           ? {
@@ -589,23 +813,52 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
     return { ok: true };
   };
 
-  const cancelListing = (foodId: number) => {
-    setFoodItems((prev) =>
+  const cancelListing = (foodId: number): { ok: boolean; error?: string } => {
+    if (isLive) return { ok: false, error: NOT_IN_API_MSG };
+    setActiveFood((prev) =>
       prev.map((f) => (f.food_id === foodId ? { ...f, status: "CANCELLED" } : f))
     );
+    return { ok: true };
   };
 
-  const claimFood = (foodId: number, qtyKg: number) => {
+  const claimFood = async (
+    foodId: number,
+    qtyKg: number
+  ): Promise<{ ok: boolean; error?: string; claim?: Claim }> => {
     if (!session || session.role !== "CLIENT" || !session.client_id) {
       return { ok: false, error: "Please log in as a verified Client to claim food." };
     }
-    const food = foodItems.find((f) => f.food_id === foodId);
+    const food = activeFood.find((f) => f.food_id === foodId);
     if (!food || food.status !== "AVAILABLE" || new Date(food.pickup_deadline) < new Date()) {
       return { ok: false, error: "This listing is no longer available." };
     }
     if (qtyKg <= 0 || qtyKg > food.qty_left_kg) {
       const unitLabel = food.unit === "item" ? "items" : "kg";
       return { ok: false, error: `Only ${food.qty_left_kg} ${unitLabel} left.` };
+    }
+
+    if (isApiSession && session.token) {
+      try {
+        const res = await zweApi.claim(session.token, foodId, Math.round(qtyKg * 100) / 100);
+        const claim: Claim = {
+          claim_id: res.claim_id,
+          food_id: foodId,
+          client_id: session.client_id,
+          qty_kg: Math.round(qtyKg * 100) / 100,
+          pickup_code: res.pickup_code,
+          status: "RESERVED",
+          claimed_at: new Date().toISOString(),
+          food_name: food.food_name,
+          pickup_address: food.pickup_address,
+          pickup_deadline: food.pickup_deadline,
+        };
+        setApiClaims((prev) => [claim, ...prev.filter((c) => c.claim_id !== claim.claim_id)]);
+        refreshLiveData();
+        refreshMyClaims();
+        return { ok: true, claim };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : "Claim failed." };
+      }
     }
 
     const nextId = Math.max(0, ...claims.map((c) => c.claim_id)) + 1;
@@ -621,7 +874,7 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
 
     const newLeft = Math.round((food.qty_left_kg - qtyKg) * 100) / 100;
     setClaims((prev) => [claim, ...prev]);
-    setFoodItems((prev) =>
+    setActiveFood((prev) =>
       prev.map((f) =>
         f.food_id === foodId
           ? {
@@ -636,14 +889,27 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
     return { ok: true, claim };
   };
 
-  const confirmPickup = (pickupCode: string) => {
+  const confirmPickup = async (
+    pickupCode: string
+  ): Promise<{ ok: boolean; error?: string; claim?: Claim }> => {
     if (!session || session.role !== "PROVIDER" || !session.provider_id) {
       return { ok: false, error: "Only verified providers can confirm pickups." };
     }
     const clean = pickupCode.trim().toUpperCase();
+
+    if (isApiSession && session.token) {
+      try {
+        await zweApi.confirmPickup(session.token, clean);
+        refreshLiveData();
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : "Pickup confirmation failed." };
+      }
+    }
+
     const targetClaim = claims.find((c) => {
       if (c.pickup_code.toUpperCase() !== clean || c.status !== "RESERVED") return false;
-      const food = foodItems.find((f) => f.food_id === c.food_id);
+      const food = activeFood.find((f) => f.food_id === c.food_id);
       return food?.provider_id === session.provider_id;
     });
 
@@ -699,22 +965,35 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const getProviderById = (id: number) => providers.find((p) => p.provider_id === id);
+  // Live providers win over demo ones that share an id
+  const activeProviders = useMemo(() => {
+    if (!isLive) return providers;
+    const liveIds = new Set(liveProviders.map((p) => p.provider_id));
+    return [...liveProviders, ...providers.filter((p) => !liveIds.has(p.provider_id))];
+  }, [isLive, liveProviders, providers]);
+  const activeClaims = isApiSession ? apiClaims : claims;
+
+  const getProviderById = (id: number) => activeProviders.find((p) => p.provider_id === id);
   const getClientById = (id: number) => clients.find((c) => c.client_id === id);
-  const getFoodById = (id: number) => foodItems.find((f) => f.food_id === id);
+  const getFoodById = (id: number) => activeFood.find((f) => f.food_id === id);
 
   return (
     <ZweContext.Provider
       value={{
-        providers,
+        providers: activeProviders,
         clients,
-        foodItems,
-        claims,
+        foodItems: activeFood,
+        claims: activeClaims,
         session,
         a11y,
         impact,
+        apiStatus,
+        impactBreakdown,
+        refreshLiveData,
+        demoMode,
         loginAsDemo,
         loginAsAdmin,
+        loginWithPassword,
         logout,
         registerAccount,
         createListing,
