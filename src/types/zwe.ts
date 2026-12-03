@@ -90,6 +90,13 @@ export interface Claim {
   status: ClaimStatus;
   claimed_at: string;
   collected_at?: string;
+  /** Snapshot fields returned by the Oracle API (`receiver/me/claims`). */
+  food_name?: string;
+  provider_name?: string;
+  pickup_address?: string;
+  pickup_deadline?: string;
+  total_price?: number;
+  payment_status?: string;
 }
 
 export interface SessionUser {
@@ -100,6 +107,10 @@ export interface SessionUser {
   client_id?: number;
   latitude?: number;
   longitude?: number;
+  /** "api" sessions came from Oracle `auth/login`; "demo" ones are local. */
+  source?: "api" | "demo";
+  /** Bearer token issued by `ZWE_ISSUE_TOKEN`, sent on authenticated calls. */
+  token?: string;
 }
 
 export interface AccessibilitySettings {

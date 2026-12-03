@@ -18,6 +18,7 @@ export function ClaimModal({ item, onClose }: ClaimModalProps) {
   const [qty, setQty] = useState<string>(item ? String(Math.min(10, item.qty_left_kg)) : "5");
   const [error, setError] = useState<string>("");
   const [createdClaim, setCreatedClaim] = useState<Claim | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   if (!item) return null;
 
@@ -26,7 +27,7 @@ export function ClaimModal({ item, onClose }: ClaimModalProps) {
   const unitPlural = unit === "item" ? "items" : "kg";
   const stepVal = unit === "item" ? 1 : 0.5;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
     const parsed = parseFloat(qty);
@@ -34,7 +35,10 @@ export function ClaimModal({ item, onClose }: ClaimModalProps) {
       setError("Enter a valid quantity in kilograms.");
       return;
     }
-    const res = claimFood(item.food_id, parsed);
+    if (submitting) return;
+    setSubmitting(true);
+    const res = await claimFood(item.food_id, parsed);
+    setSubmitting(false);
     if (!res.ok) {
       setError(res.error || "Could not claim this listing.");
       return;
@@ -212,8 +216,8 @@ export function ClaimModal({ item, onClose }: ClaimModalProps) {
             {error && <div className="alert alert-error">{error}</div>}
 
             <div style={{ display: "flex", gap: 10 }}>
-              <button type="submit" className="btn btn-primary btn-block">
-                Confirm Claim &amp; Generate QR
+              <button type="submit" className="btn btn-primary btn-block" disabled={submitting}>
+                {submitting ? "Reserving…" : <>Confirm Claim &amp; Generate QR</>}
               </button>
               <button type="button" className="btn btn-secondary" onClick={onClose}>
                 Cancel

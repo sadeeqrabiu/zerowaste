@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   Mail,
   KeyRound,
+  Lock,
 } from "lucide-react";
 import { useZwe } from "@/context/ZweContext";
 
@@ -16,15 +17,18 @@ type RoleTab = "CLIENT" | "PROVIDER" | "ADMIN";
 
 export default function LoginPage() {
   const router = useRouter();
-  const { loginAsDemo, loginAsAdmin, registerAccount } = useZwe();
+  const { loginAsDemo, loginAsAdmin, loginWithPassword, registerAccount, apiStatus } = useZwe();
 
   // Role tab state
   const [roleTab, setRoleTab] = useState<RoleTab>("CLIENT");
 
   // Sign-in state
   const [adminEmail, setAdminEmail] = useState("");
+  const [adminPassword, setAdminPassword] = useState("");
   const [adminError, setAdminError] = useState("");
   const [signInEmail, setSignInEmail] = useState("");
+  const [signInPassword, setSignInPassword] = useState("");
+  const [signingIn, setSigningIn] = useState(false);
   const [signInError, setSignInError] = useState("");
 
   // Registration state (Client / Provider)
@@ -37,9 +41,21 @@ export default function LoginPage() {
 
   const isIndividual = roleTab === "CLIENT" && subType === "INDIVIDUAL";
 
-  const handleAdminSignIn = (e: React.FormEvent) => {
+  const handleAdminSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setAdminError("");
+    if (adminPassword) {
+      setSigningIn(true);
+      const res = await loginWithPassword(adminEmail, adminPassword);
+      setSigningIn(false);
+      if (!res.ok) {
+        setAdminError(res.error || "Admin sign in failed.");
+        return;
+      }
+      setAdminPassword("");
+      router.push(res.redirect || "/admin");
+      return;
+    }
     const res = loginAsAdmin(adminEmail);
     if (!res.ok) {
       setAdminError(res.error || "Admin sign in failed.");
@@ -48,9 +64,22 @@ export default function LoginPage() {
     router.push("/admin");
   };
 
-  const handleVerifiedSignIn = (e: React.FormEvent) => {
+  /** With a password, sign in against Oracle; without one, use a demo account. */
+  const handleVerifiedSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setSignInError("");
+    if (signInPassword) {
+      setSigningIn(true);
+      const res = await loginWithPassword(signInEmail, signInPassword);
+      setSigningIn(false);
+      if (!res.ok) {
+        setSignInError(res.error || "Sign-in failed.");
+        return;
+      }
+      setSignInPassword("");
+      router.push(res.redirect || "/");
+      return;
+    }
     const res = loginAsDemo(signInEmail);
     if (!res.ok) {
       setSignInError(res.error || "Could not sign in with this email.");
@@ -153,7 +182,7 @@ export default function LoginPage() {
           </div>
         </div>
 
-        {/* Admin: Email-only sign in */}
+        {/* Admin: Email + optional password sign in */}
         {roleTab === "ADMIN" ? (
           <form onSubmit={handleAdminSignIn} className="form-grid">
             {adminError && (
@@ -180,9 +209,27 @@ export default function LoginPage() {
               </div>
             </div>
 
-            <button type="submit" className="btn btn-primary btn-block">
+            <div className="form-group">
+              <label htmlFor="admin-password" className="form-label">
+                Password
+              </label>
+              <div className="input-with-icon">
+                <Lock size={18} aria-hidden="true" />
+                <input
+                  id="admin-password"
+                  type="password"
+                  className="form-control"
+                  placeholder="Password (optional for demo)"
+                  autoComplete="current-password"
+                  value={adminPassword}
+                  onChange={(e) => setAdminPassword(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <button type="submit" className="btn btn-primary btn-block" disabled={signingIn}>
               <KeyRound size={17} aria-hidden="true" />
-              Sign in as Admin
+              {signingIn ? "Signing in…" : "Sign in as Admin"}
             </button>
           </form>
         ) : (
@@ -311,7 +358,7 @@ export default function LoginPage() {
               <label htmlFor="verified-email" className="sr-only">
                 Verified account email
               </label>
-              <div className="input-with-icon" style={{ flex: "1 1 220px" }}>
+              <div className="input-with-icon" style={{ flex: "1 1 200px" }}>
                 <Mail size={18} aria-hidden="true" />
                 <input
                   id="verified-email"
@@ -327,11 +374,38 @@ export default function LoginPage() {
                   required
                 />
               </div>
-              <button type="submit" className="btn btn-secondary" style={{ minHeight: 46 }}>
+              <label htmlFor="verified-password" className="sr-only">
+                Account password
+              </label>
+              <div className="input-with-icon" style={{ flex: "1 1 160px" }}>
+                <Lock size={18} aria-hidden="true" />
+                <input
+                  id="verified-password"
+                  type="password"
+                  className="form-control"
+                  placeholder="Password (optional)"
+                  autoComplete="current-password"
+                  value={signInPassword}
+                  onChange={(e) => setSignInPassword(e.target.value)}
+                />
+              </div>
+              <button
+                type="submit"
+                className="btn btn-secondary"
+                style={{ minHeight: 46 }}
+                disabled={signingIn}
+              >
                 <KeyRound size={17} aria-hidden="true" />
-                Sign in
+                {signingIn ? "Signing in…" : "Sign in"}
               </button>
             </form>
+            <p style={{ margin: "10px 0 0", fontSize: "0.82rem", color: "var(--zwe-charcoal-500)" }}>
+              {apiStatus === "live"
+                ? "Connected to the live Oracle database. Accounts with a password sign in for real; demo accounts stay local."
+                : apiStatus === "loading"
+                ? "Connecting to the Oracle database…"
+                : "The Oracle database is unreachable, so only the demo accounts work right now."}
+            </p>
           </>
         )}
       </section>

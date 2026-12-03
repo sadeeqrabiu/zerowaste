@@ -214,16 +214,18 @@ export default function ProviderPage() {
     setTab("listings");
   };
 
-  const verifyCode = (code: string) => {
+  const verifyCode = async (code: string) => {
     setScanMsg(null);
-    const res = confirmPickup(code);
+    const res = await confirmPickup(code);
     if (!res.ok) {
       setScanMsg({ type: "error", text: res.error || "Invalid code." });
       return;
     }
     setScanMsg({
       type: "success",
-      text: `Pickup confirmed! ${res.claim?.qty_kg} kg marked as COLLECTED and added to the Impact Dashboard.`,
+      text: res.claim
+        ? `Pickup confirmed! ${res.claim.qty_kg} kg marked as COLLECTED and added to the Impact Dashboard.`
+        : "Pickup confirmed! The claim is marked as COLLECTED and added to the Impact Dashboard.",
     });
     setPickupCode("");
   };

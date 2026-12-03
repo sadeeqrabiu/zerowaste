@@ -8,7 +8,8 @@ import { useZwe } from "@/context/ZweContext";
 import { CATEGORY_LABELS, IMPACT_ASSUMPTIONS } from "@/lib/geo";
 
 export default function ImpactPage() {
-  const { claims, foodItems, providers, impact } = useZwe();
+  const { claims, foodItems, providers, impact, impactBreakdown, apiStatus } = useZwe();
+  const isLive = apiStatus === "live" && !!impactBreakdown;
 
   const collectedClaims = useMemo(
     () => claims.filter((c) => c.status === "COLLECTED"),
@@ -17,6 +18,11 @@ export default function ImpactPage() {
 
   // Category breakdown (same query as Page 3 Impact > Chart "By category")
   const categoryData = useMemo(() => {
+    if (impactBreakdown) {
+      return impactBreakdown.categories
+        .map((c) => ({ cat: c.cat, label: CATEGORY_LABELS[c.cat] || c.cat, kg: c.kg, co2e: c.co2e }))
+        .sort((a, b) => b.kg - a.kg);
+    }
     const map = new Map<string, number>();
     for (const c of collectedClaims) {
       const food = foodItems.find((f) => f.food_id === c.food_id);
@@ -30,7 +36,7 @@ export default function ImpactPage() {
         kg,
       }))
       .sort((a, b) => b.kg - a.kg);
-  }, [collectedClaims, foodItems]);
+  }, [collectedClaims, foodItems, impactBreakdown]);
 
   const maxCategory = Math.max(1, ...categoryData.map((d) => d.kg));
 
@@ -38,14 +44,24 @@ export default function ImpactPage() {
     () =>
       categoryData.map((row) => ({
         ...row,
-        co2e: Math.round(row.kg * IMPACT_ASSUMPTIONS.co2e_kg_per_kg * 10) / 10,
+        // The API computes CO2e per category; demo mode uses the flat factor
+        co2e:
+          "co2e" in row && typeof row.co2e === "number"
+            ? row.co2e
+            : Math.round(row.kg * IMPACT_ASSUMPTIONS.co2e_kg_per_kg * 10) / 10,
       })),
     [categoryData]
   );
 
   const maxCo2e = Math.max(1, ...co2eByCategory.map((d) => d.co2e));
 
-  const verifiedProviders = providers.filter((p) => p.verification_status === "VERIFIED");
+  // Live mode: only providers that actually have listings in Oracle
+  const liveProviderIds = new Set(foodItems.map((f) => f.provider_id));
+  const verifiedProviders = providers.filter(
+    (p) =>
+      p.verification_status === "VERIFIED" &&
+      (apiStatus !== "live" || liveProviderIds.has(p.provider_id))
+  );
 
   return (
     <>
@@ -194,7 +210,9 @@ export default function ImpactPage() {
                       <span>{p.address}</span>
                     </div>
                   </div>
-                  <span className="zwe-chip zwe-chip--free">{p.business_type}</span>
+                  {p.business_type !== "OTHER" && (
+                    <span className="zwe-chip zwe-chip--free">{p.business_type}</span>
+                  )}
                 </div>
                 <div className="hub-foot">
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
@@ -216,10 +234,20 @@ export default function ImpactPage() {
         <p className="method-note">
           <Info size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 1 }} />
           <span>
-            <strong>Methodology.</strong> *Meals assume {IMPACT_ASSUMPTIONS.kg_per_meal} kg of food
-            per meal; CO₂e assumes {IMPACT_ASSUMPTIONS.co2e_kg_per_kg} kg CO₂e avoided per kg of food
-            diverted from landfill. Both are placeholder factors from the Hackathon Plan v1.0 and only
-            QR-confirmed collections are counted.
+            <strong>Methodology.</strong>{" "}
+            {isLive ? (
+              <>
+                *Meals and CO₂e are calculated in the Oracle database with a separate factor for
+                each food category. Only QR-confirmed collections are counted.
+              </>
+            ) : (
+              <>
+                *Meals assume {IMPACT_ASSUMPTIONS.kg_per_meal} kg of food per meal; CO₂e assumes{" "}
+                {IMPACT_ASSUMPTIONS.co2e_kg_per_kg} kg CO₂e avoided per kg of food diverted from
+                landfill. Both are placeholder factors from the Hackathon Plan v1.0 and only
+                QR-confirmed collections are counted.
+              </>
+            )}
           </span>
         </p>
       </section>
