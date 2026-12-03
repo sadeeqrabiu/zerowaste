@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { LocateFixed, Search, SlidersHorizontal, SearchX, Store } from "lucide-react";
 import { useZwe } from "@/context/ZweContext";
 import { BusinessType, FoodCategory, FoodItem, ListingType } from "@/types/zwe";
@@ -27,15 +27,25 @@ export default function MarketplacePage() {
   const [listingType, setListingType] = useState<ListingType | "ALL">("ALL");
   const [sortBy, setSortBy] = useState<"deadline" | "distance">("deadline");
   const [userCoords, setUserCoords] = useState<{ lat: number; lon: number } | null>(
-    session?.latitude && session?.longitude
+    session?.latitude != null && session.longitude != null
       ? { lat: session.latitude, lon: session.longitude }
       : null
   );
   const [locNotice, setLocNotice] = useState<string>("");
+  const [locNoticeType, setLocNoticeType] = useState<"success" | "error">("success");
   const [selectedFood, setSelectedFood] = useState<FoodItem | null>(null);
+
+  useEffect(() => {
+    setUserCoords(
+      session?.latitude != null && session.longitude != null
+        ? { lat: session.latitude, lon: session.longitude }
+        : null
+    );
+  }, [session?.email, session?.latitude, session?.longitude]);
 
   const handleUseLocation = () => {
     setLocNotice("");
+    setLocNoticeType("success");
     if (typeof navigator !== "undefined" && "geolocation" in navigator) {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
@@ -43,20 +53,19 @@ export default function MarketplacePage() {
           setSortBy("distance");
           setLocNotice("Location detected — listings sorted by nearest distance.");
         },
-        () => {
-          // Graceful fallback to Port Louis, Mauritius for demo environments
-          setUserCoords({ lat: -20.1609, lon: 57.5012 });
-          setSortBy("distance");
+        (error) => {
+          setLocNoticeType("error");
           setLocNotice(
-            "GPS permission unavailable — using Port Louis, Mauritius as reference point."
+            error.code === error.PERMISSION_DENIED
+              ? "Location access is blocked. Allow location access in your browser settings, or browse without distance sorting."
+              : "Your device location could not be determined. Try again or browse without distance sorting."
           );
         },
-        { timeout: 6000 }
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
       );
     } else {
-      setUserCoords({ lat: -20.1609, lon: 57.5012 });
-      setSortBy("distance");
-      setLocNotice("Using Port Louis, Mauritius as reference point.");
+      setLocNoticeType("error");
+      setLocNotice("This browser does not support device location. Browse listings by pickup deadline instead.");
     }
   };
 
@@ -83,13 +92,15 @@ export default function MarketplacePage() {
       })
       .map((item) => {
         const provider = getProviderById(item.provider_id);
+        const latitude = item.latitude ?? provider?.latitude ?? null;
+        const longitude = item.longitude ?? provider?.longitude ?? null;
         const distanceKm =
-          userCoords && provider
+          userCoords && latitude !== null && longitude !== null
             ? zweDistanceKm(
                 userCoords.lat,
                 userCoords.lon,
-                provider.latitude,
-                provider.longitude
+                latitude,
+                longitude
               )
             : null;
         return { item, provider, distanceKm };
@@ -152,7 +163,11 @@ export default function MarketplacePage() {
       </header>
 
       {locNotice && (
-        <div className="alert alert-success" role="status" style={{ marginBottom: 14 }}>
+        <div
+          className={`alert ${locNoticeType === "success" ? "alert-success" : "alert-error"}`}
+          role="status"
+          style={{ marginBottom: 14 }}
+        >
           <LocateFixed size={18} aria-hidden="true" />
           {locNotice}
         </div>

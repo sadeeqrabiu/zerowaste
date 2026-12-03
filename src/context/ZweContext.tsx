@@ -22,10 +22,21 @@ import {
   VerificationStatus,
 } from "@/types/zwe";
 import { generatePickupCode, IMPACT_ASSUMPTIONS } from "@/lib/geo";
-import { zweApi, ApiLogin, ImpactBreakdown, LiveImpact } from "@/lib/zweApi";
+import { ORACLE_DEMO_MEDIA } from "@/lib/oracle-media";
+import {
+  zweApi,
+  ApiLogin,
+  ImpactBreakdown,
+  LiveImpact,
+  OwnProfile,
+  OwnProfileInput,
+  ZweApiError,
+} from "@/lib/zweApi";
 
 const STORAGE_KEY = "zwe_state_v1";
 const A11Y_STORAGE_KEY = "zwe_a11y_v1";
+const LIVE_ORACLE_UNAVAILABLE_MSG =
+  "Oracle is currently unavailable. No changes were made; try again when the connection is restored.";
 
 function hoursFromNow(h: number): string {
   return new Date(Date.now() + h * 3600 * 1000).toISOString();
@@ -35,100 +46,98 @@ function daysAgo(d: number): string {
   return new Date(Date.now() - d * 24 * 3600 * 1000).toISOString();
 }
 
+const DEMO_IMAGES = {
+  meal: ORACLE_DEMO_MEDIA.meal.fallbackPath,
+  mealTrays: ORACLE_DEMO_MEDIA.mealTrays.fallbackPath,
+  bread: ORACLE_DEMO_MEDIA.bread.fallbackPath,
+  breadLoaf: ORACLE_DEMO_MEDIA.loaf.fallbackPath,
+  harvest: ORACLE_DEMO_MEDIA.harvest.fallbackPath,
+  vegetables: ORACLE_DEMO_MEDIA.vegetables.fallbackPath,
+  yogurt: ORACLE_DEMO_MEDIA.yogurt.fallbackPath,
+  kitchen: ORACLE_DEMO_MEDIA.kitchen.fallbackPath,
+} as const;
+
 const INITIAL_PROVIDERS: Provider[] = [
   {
     provider_id: 1,
-    business_name: "Demo Beach Hotel",
-    business_type: "HOTEL",
-    contact_person: "Rajesh Moorthy",
-    email: "hotel@demo.example",
-    phone: "+230 263 4100",
-    address: "Royal Road, Grand Baie",
-    latitude: -20.0126,
-    longitude: 57.5805,
+    business_name: "Ember & Orchard Kitchen",
+    business_type: "RESTAURANT",
+    contact_person: "Camille Beeharry",
+    email: "ember.orchard@example.invalid",
+    address: "Moka District, Mauritius",
+    profile_image_url: DEMO_IMAGES.meal,
+    latitude: -20.222,
+    longitude: 57.499,
     verification_status: "VERIFIED",
-    created_at: daysAgo(45),
+    created_at: daysAgo(18),
   },
   {
     provider_id: 2,
-    business_name: "Demo Bakery",
+    business_name: "Tideglass Bakehouse",
     business_type: "BAKERY",
-    contact_person: "Claire Laurent",
-    email: "bakery@demo.example",
-    phone: "+230 674 2290",
-    address: "St Jean Road, Curepipe",
-    latitude: -20.3178,
-    longitude: 57.5207,
+    contact_person: "Nolan Payet",
+    email: "tideglass.bakehouse@example.invalid",
+    address: "Curepipe District, Mauritius",
+    profile_image_url: DEMO_IMAGES.bread,
+    latitude: -20.317,
+    longitude: 57.520,
     verification_status: "VERIFIED",
-    created_at: daysAgo(30),
+    created_at: daysAgo(15),
   },
   {
     provider_id: 3,
-    business_name: "Island Fresh Market",
+    business_name: "Canopy Harvest Co-op",
     business_type: "SUPERMARKET",
-    contact_person: "Devika Ramgoolam",
-    email: "market@demo.example",
-    phone: "+230 465 8811",
-    address: "Bagatelle, Moka",
-    latitude: -20.2236,
-    longitude: 57.4975,
+    contact_person: "Asha Lall",
+    email: "canopy.harvest@example.invalid",
+    address: "Flacq District, Mauritius",
+    profile_image_url: DEMO_IMAGES.harvest,
+    latitude: -20.189,
+    longitude: 57.715,
     verification_status: "VERIFIED",
-    created_at: daysAgo(20),
-  },
-  {
-    provider_id: 4,
-    business_name: "Flic-en-Flac Coastal Bistro",
-    business_type: "RESTAURANT",
-    contact_person: "Jean-Marc Noel",
-    email: "bistro@demo.example",
-    phone: "+230 453 1904",
-    address: "Coastal Road, Flic-en-Flac",
-    latitude: -20.2756,
-    longitude: 57.3694,
-    verification_status: "PENDING",
-    created_at: daysAgo(1),
+    created_at: daysAgo(12),
   },
 ];
 
 const INITIAL_CLIENTS: Client[] = [
   {
     client_id: 1,
-    org_name: "Demo Community Kitchen",
+    org_name: "Lantern Table Community Kitchen",
     client_type: "COMMUNITY_KITCHEN",
-    contact_person: "Amina Peerbocus",
-    email: "kitchen@demo.example",
-    phone: "+230 243 5510",
-    address: "Pamplemousses",
-    latitude: -20.1006,
-    longitude: 57.5754,
+    contact_person: "Kavish Mootoo",
+    email: "lantern.table@example.invalid",
+    address: "Port Louis District, Mauritius",
+    profile_image_url: DEMO_IMAGES.mealTrays,
+    latitude: -20.161,
+    longitude: 57.501,
     verification_status: "VERIFIED",
-    created_at: daysAgo(40),
+    created_at: daysAgo(17),
   },
   {
     client_id: 2,
-    org_name: "Demo Shelter",
-    client_type: "SHELTER",
-    contact_person: "Samuel Joseph",
-    email: "shelter@demo.example",
-    phone: "+230 212 9044",
-    address: "Port Louis",
-    latitude: -20.1609,
-    longitude: 57.5012,
+    org_name: "Kindred Pantry Network",
+    client_type: "NGO",
+    contact_person: "Mira Boodhoo",
+    email: "kindred.pantry@example.invalid",
+    address: "Beau Bassin District, Mauritius",
+    profile_image_url: DEMO_IMAGES.vegetables,
+    latitude: -20.226,
+    longitude: 57.471,
     verification_status: "VERIFIED",
-    created_at: daysAgo(35),
+    created_at: daysAgo(14),
   },
   {
     client_id: 3,
-    org_name: "Curepipe Solidarity NGO",
-    client_type: "NGO",
-    contact_person: "Nadia Boodoo",
-    email: "ngo@demo.example",
-    phone: "+230 670 3312",
-    address: "Curepipe",
-    latitude: -20.3167,
-    longitude: 57.5167,
-    verification_status: "PENDING",
-    created_at: daysAgo(2),
+    org_name: "Northstar Family Shelter",
+    client_type: "SHELTER",
+    contact_person: "Talia Perrin",
+    email: "northstar.shelter@example.invalid",
+    address: "Curepipe District, Mauritius",
+    profile_image_url: DEMO_IMAGES.kitchen,
+    latitude: -20.317,
+    longitude: 57.517,
+    verification_status: "VERIFIED",
+    created_at: daysAgo(11),
   },
 ];
 
@@ -136,74 +145,128 @@ const INITIAL_FOOD_ITEMS: FoodItem[] = [
   {
     food_id: 1,
     provider_id: 1,
-    food_name: "Buffet surplus: mixed hot dishes",
-    description:
-      "Freshly prepared hotel lunch buffet trays (vegetable curry, basmati rice, grilled fish). Kept hot in sealed gastronorm trays.",
+    food_name: "Roasted root-vegetable curry with rice",
+    description: "Sealed meal trays prepared today; keep chilled and reheat thoroughly before serving.",
     category: "COOKED_MEALS",
-    qty_total_kg: 20,
-    qty_left_kg: 20,
-    listing_type: "FREE",
-    price_per_kg_rs: 0,
-    allergens: "Fish, may contain traces of nuts",
-    best_before: new Date().toISOString().slice(0, 10),
-    pickup_address: "Service Gate B, Demo Beach Hotel, Grand Baie",
-    pickup_deadline: hoursFromNow(5),
+    qty_total_kg: 24,
+    qty_left_kg: 15,
+    listing_type: "DISCOUNTED",
+    price_per_kg_rs: 118,
+    allergens: "Contains sesame",
+    best_before: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+    pickup_address: "Collection point, Moka District, Mauritius",
+    pickup_deadline: hoursFromNow(8),
+    image_url: DEMO_IMAGES.meal,
     status: "AVAILABLE",
-    created_at: hoursFromNow(-1),
+    created_at: hoursFromNow(-5),
   },
   {
     food_id: 2,
     provider_id: 2,
-    food_name: "Day-end bread and pastries",
-    description:
-      "Assorted baguettes, wholewheat loaves, croissants, and pain au chocolat baked this morning.",
+    food_name: "Banana-oat breakfast loaves",
+    description: "Wrapped loaves baked this morning and available for same-day collection.",
     category: "BAKERY",
-    qty_total_kg: 8,
-    qty_left_kg: 8,
+    qty_total_kg: 18,
+    qty_left_kg: 15,
     listing_type: "DISCOUNTED",
-    price_per_kg_rs: 80,
-    allergens: "Gluten, dairy, eggs",
+    price_per_kg_rs: 42,
+    allergens: "Contains wheat and gluten",
     best_before: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
-    pickup_address: "Demo Bakery, St Jean Road, Curepipe",
-    pickup_deadline: hoursFromNow(4),
+    pickup_address: "Collection point, Curepipe District, Mauritius",
+    pickup_deadline: hoursFromNow(9),
+    image_url: DEMO_IMAGES.bread,
     status: "AVAILABLE",
-    created_at: hoursFromNow(-2),
+    created_at: hoursFromNow(-7),
   },
   {
     food_id: 3,
     provider_id: 3,
-    food_name: "Seasonal island produce crates",
-    description:
-      "Slightly blemished but fresh tomatoes, carrots, leafy greens, bananas, and papayas ready for community kitchens.",
+    food_name: "Tomato, okra and herb harvest crates",
+    description: "Washed seasonal produce packed in reusable crates for kitchen preparation.",
     category: "FRUIT_VEG",
-    qty_total_kg: 18,
-    qty_left_kg: 12,
+    qty_total_kg: 30,
+    qty_left_kg: 22,
     listing_type: "FREE",
     price_per_kg_rs: 0,
-    allergens: "None",
+    allergens: "None declared",
     best_before: new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10),
-    pickup_address: "Loading Bay 2, Island Fresh Market, Moka",
-    pickup_deadline: hoursFromNow(7),
+    pickup_address: "Collection point, Flacq District, Mauritius",
+    pickup_deadline: hoursFromNow(10),
+    image_url: DEMO_IMAGES.harvest,
     status: "AVAILABLE",
-    created_at: hoursFromNow(-3),
+    created_at: hoursFromNow(-10),
   },
   {
     food_id: 4,
-    provider_id: 3,
-    food_name: "Short-dated yoghurt & milk packs",
-    description:
-      "Chilled UHT milk cartons and natural yoghurt tubs with 2 days remaining before best-before date.",
-    category: "DAIRY",
-    qty_total_kg: 10,
-    qty_left_kg: 10,
-    listing_type: "DISCOUNTED",
-    price_per_kg_rs: 65,
-    allergens: "Milk / Dairy",
-    best_before: new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10),
-    pickup_address: "Cold Store Counter, Island Fresh Market, Moka",
+    provider_id: 1,
+    food_name: "Herbed lentil and yoghurt bowls",
+    description: "Chilled individual portions prepared today; keep refrigerated until collection.",
+    category: "COOKED_MEALS",
+    qty_total_kg: 12,
+    qty_left_kg: 9,
+    listing_type: "FREE",
+    price_per_kg_rs: 0,
+    allergens: "Contains milk and legumes",
+    best_before: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+    pickup_address: "Collection point, Moka District, Mauritius",
     pickup_deadline: hoursFromNow(6),
+    image_url: DEMO_IMAGES.yogurt,
     status: "AVAILABLE",
-    created_at: hoursFromNow(-1.5),
+    created_at: hoursFromNow(-2),
+  },
+  {
+    food_id: 5,
+    provider_id: 2,
+    food_name: "Wholegrain rolls and seeded loaves",
+    description: "Freshly baked rolls and sliced loaves packed for a community meal service.",
+    category: "BAKERY",
+    qty_total_kg: 14,
+    qty_left_kg: 14,
+    listing_type: "DISCOUNTED",
+    price_per_kg_rs: 32,
+    allergens: "Contains wheat and gluten; may contain sesame",
+    best_before: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+    pickup_address: "Collection point, Curepipe District, Mauritius",
+    pickup_deadline: hoursFromNow(7),
+    image_url: DEMO_IMAGES.breadLoaf,
+    status: "AVAILABLE",
+    created_at: hoursFromNow(-1),
+  },
+  {
+    food_id: 6,
+    provider_id: 3,
+    food_name: "Citrus and leafy-green produce crates",
+    description: "A mixed crate of seasonal citrus, greens and cooking vegetables.",
+    category: "FRUIT_VEG",
+    qty_total_kg: 21,
+    qty_left_kg: 12,
+    listing_type: "FREE",
+    price_per_kg_rs: 0,
+    allergens: "None declared",
+    best_before: new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10),
+    pickup_address: "Collection point, Flacq District, Mauritius",
+    pickup_deadline: hoursFromNow(8),
+    image_url: DEMO_IMAGES.vegetables,
+    status: "AVAILABLE",
+    created_at: hoursFromNow(-4),
+  },
+  {
+    food_id: 7,
+    provider_id: 1,
+    food_name: "Plain yoghurt cups with fruit",
+    description: "Sealed chilled cups packed for same-day collection.",
+    category: "DAIRY",
+    qty_total_kg: 9,
+    qty_left_kg: 9,
+    listing_type: "DISCOUNTED",
+    price_per_kg_rs: 54,
+    allergens: "Contains milk",
+    best_before: new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10),
+    pickup_address: "Collection point, Moka District, Mauritius",
+    pickup_deadline: hoursFromNow(5),
+    image_url: DEMO_IMAGES.yogurt,
+    status: "AVAILABLE",
+    created_at: hoursFromNow(-1),
   },
 ];
 
@@ -212,50 +275,68 @@ const INITIAL_CLAIMS: Claim[] = [
     claim_id: 1,
     food_id: 1,
     client_id: 1,
-    qty_kg: 25,
-    pickup_code: "ZWE84K2M",
+    qty_kg: 5,
+    pickup_code: "DEMO-ORCHARD-01",
     status: "COLLECTED",
-    claimed_at: daysAgo(38),
-    collected_at: daysAgo(38),
+    claimed_at: hoursFromNow(-6),
+    collected_at: hoursFromNow(-5),
   },
   {
     claim_id: 2,
-    food_id: 2,
+    food_id: 1,
     client_id: 2,
-    qty_kg: 18,
-    pickup_code: "ZWE91P4R",
-    status: "COLLECTED",
-    claimed_at: daysAgo(24),
-    collected_at: daysAgo(24),
+    qty_kg: 4,
+    pickup_code: "DEMO-ORCHARD-02",
+    status: "RESERVED",
+    claimed_at: hoursFromNow(-3),
   },
   {
     claim_id: 3,
-    food_id: 3,
-    client_id: 1,
-    qty_kg: 32,
-    pickup_code: "ZWE73N6W",
+    food_id: 2,
+    client_id: 3,
+    qty_kg: 3,
+    pickup_code: "DEMO-BAKEHOUSE-01",
     status: "COLLECTED",
-    claimed_at: daysAgo(12),
-    collected_at: daysAgo(12),
+    claimed_at: hoursFromNow(-8),
+    collected_at: hoursFromNow(-7),
   },
   {
     claim_id: 4,
-    food_id: 4,
-    client_id: 2,
-    qty_kg: 15,
-    pickup_code: "ZWE52T9Q",
+    food_id: 3,
+    client_id: 1,
+    qty_kg: 8,
+    pickup_code: "DEMO-HARVEST-01",
     status: "COLLECTED",
-    claimed_at: daysAgo(4),
-    collected_at: daysAgo(4),
+    claimed_at: hoursFromNow(-16),
+    collected_at: hoursFromNow(-15),
   },
   {
     claim_id: 5,
-    food_id: 3,
+    food_id: 4,
     client_id: 2,
-    qty_kg: 6,
-    pickup_code: "DEMO4829",
+    qty_kg: 3,
+    pickup_code: "DEMO-LENTIL-01",
     status: "RESERVED",
-    claimed_at: hoursFromNow(-1),
+    claimed_at: hoursFromNow(-2),
+  },
+  {
+    claim_id: 6,
+    food_id: 6,
+    client_id: 3,
+    qty_kg: 4,
+    pickup_code: "DEMO-CITRUS-01",
+    status: "COLLECTED",
+    claimed_at: hoursFromNow(-12),
+    collected_at: hoursFromNow(-11),
+  },
+  {
+    claim_id: 7,
+    food_id: 6,
+    client_id: 1,
+    qty_kg: 5,
+    pickup_code: "DEMO-CITRUS-02",
+    status: "RESERVED",
+    claimed_at: hoursFromNow(-3),
   },
 ];
 
@@ -278,8 +359,26 @@ interface NewListingInput {
   allergens?: string;
   best_before?: string;
   pickup_address: string;
+  latitude?: number | null;
+  longitude?: number | null;
   pickup_deadline: string;
   image_url?: string;
+  image_base64?: string;
+}
+
+interface UpdateListingInput {
+  food_name?: string;
+  description?: string;
+  category?: FoodCategory;
+  unit?: QuantityUnit;
+  listing_type?: ListingType;
+  price_per_kg_rs?: number;
+  allergens?: string;
+  pickup_address?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  image_url?: string;
+  image_base64?: string;
 }
 
 interface RegisterInput {
@@ -289,14 +388,14 @@ interface RegisterInput {
   email: string;
   phone: string;
   address: string;
+  latitude?: number | null;
+  longitude?: number | null;
   /** Required by Oracle `auth/register` (8+ characters). */
   password?: string;
 }
 
 const LIVE_ONLY_MSG =
   "Demo accounts are switched off while the app is connected to the live database. Sign in with your email and password.";
-const NOT_IN_API_MSG =
-  "This isn't connected to the database yet, so nothing was changed. Ask the backend team for a listings endpoint.";
 
 /** Statuses the backend may send that should block sign-in. */
 const BLOCKED_VERIFICATION = ["PENDING", "REJECTED", "SUSPENDED"];
@@ -307,12 +406,20 @@ interface ZweContextValue {
   clients: Client[];
   foodItems: FoodItem[];
   claims: Claim[];
+  claimsLoading: boolean;
+  claimsError: string | null;
+  refreshMyClaims: () => Promise<void>;
+  providerListings: FoodItem[];
+  providerClaims: Claim[];
+  providerDashboardLoading: boolean;
+  providerDashboardError: string | null;
+  refreshMyProviderDashboard: () => Promise<void>;
   session: SessionUser | null;
   a11y: AccessibilitySettings;
   impact: {
     kgDiverted: number;
-    mealsProvided: number;
-    co2eAvoided: number;
+    mealsProvided: number | null;
+    co2eAvoided: number | null;
     collections: number;
   };
   /** "live" once the Oracle API answered; "offline" means local demo data. */
@@ -322,20 +429,37 @@ interface ZweContextValue {
   refreshLiveData: () => Promise<void>;
   /** True only when the API is unreachable and the local demo data is in use. */
   demoMode: boolean;
-  loginAsDemo: (email: string) => { ok: boolean; error?: string };
-  loginAsAdmin: (email: string) => { ok: boolean; error?: string };
+  loginAsDemo: (email: string) => { ok: boolean; error?: string; redirect?: string };
   loginWithPassword: (
+    email: string,
+    password: string,
+    expectedRole?: "PROVIDER" | "CLIENT"
+  ) => Promise<{ ok: boolean; error?: string; redirect?: string }>;
+  loginWithAdminPassword: (
     email: string,
     password: string
   ) => Promise<{ ok: boolean; error?: string; redirect?: string }>;
+  updateProfilePhoto: (
+    profileImageBase64: string
+  ) => Promise<{ ok: boolean; error?: string; profileImageUrl?: string }>;
+  getMyProfile: () => Promise<OwnProfile>;
+  updateMyProfile: (
+    profile: OwnProfileInput
+  ) => Promise<{ ok: boolean; error?: string }>;
+  updateMyPassword: (
+    currentPassword: string,
+    newPassword: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   logout: () => void;
   registerAccount: (input: RegisterInput) => Promise<{ ok: boolean; message: string; redirect?: string }>;
-  createListing: (input: NewListingInput) => { ok: boolean; error?: string; food?: FoodItem };
+  createListing: (
+    input: NewListingInput
+  ) => Promise<{ ok: boolean; error?: string; food?: FoodItem }>;
   updateListing: (
     foodId: number,
-    patch: Partial<Omit<FoodItem, "food_id" | "provider_id" | "created_at">>
-  ) => { ok: boolean; error?: string };
-  cancelListing: (foodId: number) => { ok: boolean; error?: string };
+    patch: UpdateListingInput
+  ) => Promise<{ ok: boolean; error?: string }>;
+  cancelListing: (foodId: number) => Promise<{ ok: boolean; error?: string }>;
   claimFood: (
     foodId: number,
     qtyKg: number
@@ -371,6 +495,12 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
   const [liveImpact, setLiveImpact] = useState<LiveImpact | null>(null);
   const [impactBreakdown, setImpactBreakdown] = useState<ImpactBreakdown | null>(null);
   const [apiClaims, setApiClaims] = useState<Claim[]>([]);
+  const [claimsLoading, setClaimsLoading] = useState(false);
+  const [claimsError, setClaimsError] = useState<string | null>(null);
+  const [providerListings, setProviderListings] = useState<FoodItem[]>([]);
+  const [providerClaims, setProviderClaims] = useState<Claim[]>([]);
+  const [providerDashboardLoading, setProviderDashboardLoading] = useState(false);
+  const [providerDashboardError, setProviderDashboardError] = useState<string | null>(null);
 
   const isLive = apiStatus === "live";
   const demoMode = apiStatus === "offline";
@@ -392,17 +522,16 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
       try {
         const [{ food, providers: derived }, impactRes] = await Promise.all([
           zweApi.listFood(),
-          zweApi.impact().catch(() => null),
+          zweApi.impact(),
         ]);
         setLiveFood(food);
         setLiveProviders(derived);
-        if (impactRes) {
-          setLiveImpact(impactRes.summary);
-          setImpactBreakdown(impactRes.breakdown);
-        }
+        setLiveImpact(impactRes.summary);
+        setImpactBreakdown(impactRes.breakdown);
         setApiStatus("live");
         return true;
-      } catch {
+      } catch (error) {
+        console.error("Could not load live Oracle food and impact data:", error);
         return false;
       } finally {
         inFlight.current = null;
@@ -444,20 +573,67 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
   // Load the signed-in receiver's claims from Oracle
   const refreshMyClaims = useCallback(async () => {
     if (session?.source !== "api" || !session.token || session.role !== "CLIENT") return;
+    setClaimsLoading(true);
+    setClaimsError(null);
     try {
       setApiClaims(await zweApi.myClaims(session.token, session.client_id ?? 0));
-    } catch {
-      // receiver/me/claims unavailable: keep the claims made this session
+    } catch (error) {
+      console.error("Could not load receiver claims from Oracle:", error);
+      setClaimsError(
+        error instanceof Error ? error.message : "Your saved claims could not be loaded."
+      );
+    } finally {
+      setClaimsLoading(false);
+    }
+  }, [session]);
+
+  const refreshMyProviderDashboard = useCallback(async () => {
+    if (session?.source !== "api" || !session.token || session.role !== "PROVIDER") {
+      setProviderListings([]);
+      setProviderClaims([]);
+      setProviderDashboardError(null);
+      setProviderDashboardLoading(false);
+      return;
+    }
+
+    setProviderDashboardLoading(true);
+    setProviderDashboardError(null);
+    try {
+      const dashboard = await zweApi.providerDashboard(session.token);
+      setProviderListings(dashboard.listings);
+      setProviderClaims(dashboard.claims);
+    } catch (error) {
+      console.error("Could not load provider dashboard from Oracle:", error);
+      setProviderDashboardError(
+        error instanceof Error
+          ? error.message
+          : "Your provider listings and claims could not be loaded."
+      );
+    } finally {
+      setProviderDashboardLoading(false);
     }
   }, [session]);
 
   useEffect(() => {
     if (!isApiSession) {
       setApiClaims([]);
+      setClaimsError(null);
+      setClaimsLoading(false);
       return;
     }
-    refreshMyClaims();
+    void refreshMyClaims();
   }, [isApiSession, refreshMyClaims]);
+
+  useEffect(() => {
+    if (session?.source === "api" && session.role === "PROVIDER") {
+      void refreshMyProviderDashboard();
+    } else {
+      setProviderListings([]);
+      setProviderClaims([]);
+      setProviderDashboardError(null);
+      setProviderDashboardLoading(false);
+    }
+  }, [session?.source, session?.role, refreshMyProviderDashboard]);
 
   // Hydrate from localStorage
   useEffect(() => {
@@ -530,19 +706,9 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
 
   const impact = isLive && liveImpact ? liveImpact : localImpact;
 
-  const loginAsDemo = (email: string): { ok: boolean; error?: string } => {
+  const loginAsDemo = (email: string): { ok: boolean; error?: string; redirect?: string } => {
     if (!demoMode) return { ok: false, error: LIVE_ONLY_MSG };
     const normalized = email.trim().toLowerCase();
-    if (["admin@zerowaste.mu", "admin", "aman", "tooshar"].includes(normalized)) {
-      setSession({
-        source: "demo",
-        role: "ADMIN",
-        email: "admin@zerowaste.mu",
-        name: "Platform Admin",
-      });
-      return { ok: true };
-    }
-
     const provider = providers.find((p) => p.email.toLowerCase() === normalized);
     if (provider) {
       if (provider.verification_status !== "VERIFIED") {
@@ -557,10 +723,11 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
         email: provider.email,
         name: provider.business_name,
         provider_id: provider.provider_id,
+        profile_image_url: provider.profile_image_url,
         latitude: provider.latitude,
         longitude: provider.longitude,
       });
-      return { ok: true };
+      return { ok: true, redirect: "/provider" };
     }
 
     const client = clients.find((c) => c.email.toLowerCase() === normalized);
@@ -577,10 +744,11 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
         email: client.email,
         name: client.org_name,
         client_id: client.client_id,
+        profile_image_url: client.profile_image_url,
         latitude: client.latitude,
         longitude: client.longitude,
       });
-      return { ok: true };
+      return { ok: true, redirect: "/client" };
     }
 
     return {
@@ -589,25 +757,262 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
     };
   };
 
-  const loginAsAdmin = (email: string): { ok: boolean; error?: string } => {
-    if (!demoMode) return { ok: false, error: LIVE_ONLY_MSG };
-    const normalized = email.trim().toLowerCase();
-    if (!normalized || !normalized.includes("@")) {
-      return { ok: false, error: "Please enter a valid admin email address." };
-    }
-    setSession({
-      source: "demo",
-      role: "ADMIN",
-      email: normalized,
-      name: "Platform Admin",
-    });
-    return { ok: true };
-  };
-
-  const logout = () => {
+  const logout = useCallback(() => {
     setSession(null);
     setApiClaims([]);
+    setClaimsError(null);
+    setClaimsLoading(false);
+    void fetch("/api/auth/logout", { method: "POST" }).catch((error: unknown) => {
+      console.error("Could not clear the server sign-in session:", error);
+    });
+  }, []);
+
+  const updateProfilePhoto = async (profileImageBase64: string) => {
+    if (
+      !session ||
+      session.source !== "api" ||
+      (session.role !== "PROVIDER" && session.role !== "CLIENT")
+    ) {
+      return {
+        ok: false,
+        error: "Sign in with a provider or client account to update its profile photo.",
+      };
+    }
+
+    try {
+      const response = await fetch("/api/profile/photo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          profileImageBase64,
+          profileImageContentType: "image/jpeg",
+        }),
+      });
+      const result: unknown = await response.json();
+      const profileImageUrl =
+        typeof result === "object" &&
+        result !== null &&
+        "profileImageUrl" in result &&
+        typeof result.profileImageUrl === "string"
+          ? result.profileImageUrl
+          : null;
+      if (
+        !response.ok ||
+        profileImageUrl === null
+      ) {
+        if (response.status === 401 || response.status === 403) logout();
+        const message =
+          typeof result === "object" &&
+          result !== null &&
+          "message" in result &&
+          typeof result.message === "string"
+            ? result.message
+            : "Oracle could not update your profile photo.";
+        return { ok: false, error: message };
+      }
+
+      setSession((current) =>
+        current ? { ...current, profile_image_url: profileImageUrl } : current
+      );
+      return { ok: true, profileImageUrl };
+    } catch (error) {
+      console.error("Profile photo update request failed:", error);
+      return { ok: false, error: "Could not reach Oracle to update your profile photo." };
+    }
   };
+
+  const getMyProfile = useCallback(async (): Promise<OwnProfile> => {
+    if (!session || (session.role !== "PROVIDER" && session.role !== "CLIENT")) {
+      throw new Error("Sign in with a provider or client account to edit your profile.");
+    }
+
+    if (session.source === "api" && session.token) {
+      try {
+        return await zweApi.myProfile(session.token);
+      } catch (error) {
+        if (error instanceof ZweApiError && [401, 403, 404].includes(error.status)) {
+          logout();
+        }
+        throw error;
+      }
+    }
+
+    if (session.role === "PROVIDER" && session.provider_id) {
+      const provider =
+        liveProviders.find((item) => item.provider_id === session.provider_id) ??
+        providers.find((item) => item.provider_id === session.provider_id);
+      if (!provider) throw new Error("Could not find this provider profile.");
+      return {
+        role: "PROVIDER",
+        name: provider.business_name,
+        contactName: provider.contact_person ?? "",
+        phone: provider.phone ?? "",
+        address: provider.address,
+        latitude: provider.latitude,
+        longitude: provider.longitude,
+        profileImageUrl: provider.profile_image_url ?? null,
+      };
+    }
+
+    if (session.role === "CLIENT" && session.client_id) {
+      const client = clients.find((item) => item.client_id === session.client_id);
+      if (!client) throw new Error("Could not find this client profile.");
+      return {
+        role: "CLIENT",
+        name: client.org_name,
+        contactName: client.contact_person ?? "",
+        phone: client.phone ?? "",
+        address: client.address,
+        latitude: client.latitude,
+        longitude: client.longitude,
+        profileImageUrl: client.profile_image_url ?? null,
+      };
+    }
+
+    throw new Error("Could not find this account profile.");
+  }, [clients, liveProviders, logout, providers, session]);
+
+  const updateMyProfile = useCallback(async (profile: OwnProfileInput) => {
+    if (!session || (session.role !== "PROVIDER" && session.role !== "CLIENT")) {
+      return { ok: false, error: "Sign in with a provider or client account to edit your profile." };
+    }
+
+    try {
+      let updated: OwnProfile;
+      if (session.source === "api" && session.token) {
+        updated = await zweApi.updateMyProfile(session.token, profile);
+      } else {
+        const role = session.role;
+        updated = {
+          ...profile,
+          role,
+          profileImageUrl: session.profile_image_url ?? null,
+        };
+      }
+
+      if (session.role === "PROVIDER" && session.provider_id) {
+        const providerPatch = {
+          business_name: updated.name,
+          contact_person: updated.contactName,
+          phone: updated.phone,
+          address: updated.address,
+          latitude: updated.latitude,
+          longitude: updated.longitude,
+        };
+        setProviders((previous) =>
+          previous.map((item) =>
+            item.provider_id === session.provider_id ? { ...item, ...providerPatch } : item
+          )
+        );
+        setLiveProviders((previous) =>
+          previous.map((item) =>
+            item.provider_id === session.provider_id ? { ...item, ...providerPatch } : item
+          )
+        );
+      } else if (session.client_id) {
+        const clientPatch = {
+          org_name: updated.name,
+          contact_person: updated.contactName,
+          phone: updated.phone,
+          address: updated.address,
+          latitude: updated.latitude,
+          longitude: updated.longitude,
+        };
+        setClients((previous) =>
+          previous.map((item) =>
+            item.client_id === session.client_id ? { ...item, ...clientPatch } : item
+          )
+        );
+      }
+
+      setSession((current) =>
+        current
+          ? {
+              ...current,
+              name: updated.name,
+              contact_name: updated.contactName,
+              phone: updated.phone,
+              address: updated.address,
+              latitude: updated.latitude,
+              longitude: updated.longitude,
+            }
+          : current
+      );
+      return { ok: true };
+    } catch (error) {
+      if (error instanceof ZweApiError && [401, 403, 404].includes(error.status)) {
+        logout();
+      }
+      console.error("Could not update own profile:", error);
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : "Could not update your profile.",
+      };
+    }
+  }, [logout, session]);
+
+  const updateMyPassword = useCallback(
+    async (currentPassword: string, newPassword: string) => {
+      if (
+        !session ||
+        session.source !== "api" ||
+        !session.token ||
+        (session.role !== "PROVIDER" && session.role !== "CLIENT")
+      ) {
+        return {
+          ok: false,
+          error: "Sign in to your active provider or client account to change its password.",
+        };
+      }
+      if (!isLive) {
+        return { ok: false, error: LIVE_ORACLE_UNAVAILABLE_MSG };
+      }
+      if (newPassword.length < 8 || newPassword.length > 4000) {
+        return { ok: false, error: "Your new password must be 8-4000 characters long." };
+      }
+      if (currentPassword === newPassword) {
+        return { ok: false, error: "Choose a new password different from your current one." };
+      }
+
+      try {
+        const response = await fetch("/api/profile/password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ currentPassword, newPassword }),
+        });
+        const result: unknown = await response.json();
+        const message =
+          typeof result === "object" &&
+          result !== null &&
+          "message" in result &&
+          typeof result.message === "string"
+            ? result.message
+            : "Could not update your password.";
+        if (!response.ok) {
+          if (response.status === 401 || response.status === 403) logout();
+          return { ok: false, error: message };
+        }
+        if (
+          typeof result !== "object" ||
+          result === null ||
+          !("success" in result) ||
+          result.success !== true
+        ) {
+          return { ok: false, error: "Oracle returned an invalid password update response." };
+        }
+        return { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error:
+            error instanceof Error
+              ? error.message
+              : "Could not reach Oracle to update your password.",
+        };
+      }
+    },
+    [isLive, logout, session]
+  );
 
   /** Turns an Oracle login (or register) response into a session. */
   const startApiSession = (res: ApiLogin, email: string) => {
@@ -639,6 +1044,7 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
       role: res.role,
       email,
       name: res.name || provider?.business_name || email.split("@")[0],
+      profile_image_url: res.profileImageUrl,
       provider_id: res.providerId,
       client_id: res.clientId,
       latitude: provider?.latitude,
@@ -650,16 +1056,86 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
   };
 
   /** Real sign-in against Oracle `auth/login`. */
-  const loginWithPassword = async (email: string, password: string) => {
+  const loginWithPassword = async (
+    email: string,
+    password: string,
+    expectedRole?: "PROVIDER" | "CLIENT"
+  ) => {
     const normalized = email.trim().toLowerCase();
     if (!normalized || !password) {
       return { ok: false, error: "Enter your email and password." };
     }
     try {
-      const res = await zweApi.login(normalized, password);
+      const apiRole = expectedRole === "CLIENT" ? "RECEIVER" : expectedRole === "PROVIDER" ? "PROVIDER" : undefined;
+      const res = await zweApi.login(normalized, password, apiRole);
+      if (expectedRole && res.role !== expectedRole) {
+        return {
+          ok: false,
+          error: `This email belongs to a ${res.role === "ADMIN" ? "Admin" : res.role} account.`,
+        };
+      }
       return startApiSession(res, normalized);
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : "Sign-in failed." };
+    }
+  };
+
+  const loginWithAdminPassword = async (email: string, password: string) => {
+    const normalized = email.trim().toLowerCase();
+    if (!normalized || !password) {
+      return { ok: false, error: "Enter your admin email and password." };
+    }
+
+    try {
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: normalized, password, expectedRole: "ADMIN" }),
+      });
+      const result: unknown = await response.json();
+      if (!response.ok) {
+        const message =
+          typeof result === "object" &&
+          result !== null &&
+          "message" in result &&
+          typeof result.message === "string"
+            ? result.message
+            : "Admin sign-in failed.";
+        return { ok: false, error: message };
+      }
+      if (
+        typeof result !== "object" ||
+        result === null ||
+        !("success" in result) ||
+        result.success !== true ||
+        !("role" in result) ||
+        result.role !== "ADMIN" ||
+        !("email" in result) ||
+        typeof result.email !== "string"
+      ) {
+        return { ok: false, error: "Oracle returned an invalid admin sign-in response." };
+      }
+      if (
+        "accountStatus" in result &&
+        typeof result.accountStatus === "string" &&
+        result.accountStatus !== "ACTIVE"
+      ) {
+        return { ok: false, error: "This admin account is not active." };
+      }
+
+      setSession({
+        source: "api",
+        role: "ADMIN",
+        email: result.email,
+        name:
+          "name" in result && typeof result.name === "string"
+            ? result.name
+            : "Administrator",
+      });
+      return { ok: true, redirect: "/admin" };
+    } catch (error) {
+      console.error("Admin sign-in request failed:", error);
+      return { ok: false, error: "Could not reach the Oracle sign-in service. Try again." };
     }
   };
 
@@ -678,6 +1154,8 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
           subType: input.subType,
           phone: input.phone.trim(),
           address: input.address.trim(),
+          latitude: input.latitude ?? null,
+          longitude: input.longitude ?? null,
         });
         // If the backend signs the new account straight in, start the session
         if (res.login) {
@@ -709,8 +1187,8 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
         email: normalized,
         phone: input.phone.trim(),
         address: input.address.trim() || "Port Louis, Mauritius",
-        latitude: -20.1609,
-        longitude: 57.5012,
+        latitude: input.latitude ?? null,
+        longitude: input.longitude ?? null,
         verification_status: "PENDING",
         created_at: new Date().toISOString(),
       };
@@ -724,8 +1202,8 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
         email: normalized,
         phone: input.phone.trim(),
         address: input.address.trim() || "Port Louis, Mauritius",
-        latitude: -20.1609,
-        longitude: 57.5012,
+        latitude: input.latitude ?? null,
+        longitude: input.longitude ?? null,
         verification_status: "PENDING",
         created_at: new Date().toISOString(),
       };
@@ -739,11 +1217,47 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
     };
   };
 
-  const createListing = (input: NewListingInput) => {
+  const createListing = async (input: NewListingInput) => {
     if (!session || session.role !== "PROVIDER" || !session.provider_id) {
       return { ok: false, error: "Only verified providers can create listings." };
     }
-    if (isLive) return { ok: false, error: NOT_IN_API_MSG };
+    if (session.source === "api" && !isLive) {
+      return { ok: false, error: LIVE_ORACLE_UNAVAILABLE_MSG };
+    }
+    if (isLive && session.source !== "api") {
+      return { ok: false, error: "The demo session is no longer available. Sign in again." };
+    }
+    if (session.source === "api") {
+      if (!session.token) return { ok: false, error: "Your sign-in session has expired. Sign in again." };
+      if (input.unit === "item") {
+        return { ok: false, error: "Live Oracle listings currently support quantities in kilograms." };
+      }
+      try {
+        await zweApi.createListing(session.token, {
+          food_name: input.food_name.trim(),
+          description: input.description.trim(),
+          category: input.category,
+          image_url: input.image_url,
+          image_base64: input.image_base64,
+          quantity_kg: input.qty_total_kg,
+          listing_type: input.listing_type,
+          price_per_kg: input.listing_type === "FREE" ? 0 : input.price_per_kg_rs,
+          allergens: input.allergens?.trim() || "None specified",
+          pickup_address: input.pickup_address.trim(),
+          latitude: input.latitude ?? null,
+          longitude: input.longitude ?? null,
+          pickup_deadline: input.pickup_deadline,
+        });
+        await refreshLiveData();
+        await refreshMyProviderDashboard();
+        return { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : "Could not publish the listing.",
+        };
+      }
+    }
     const unit = input.unit || "kg";
     if (input.qty_total_kg <= 0) {
       return { ok: false, error: `Quantity must be greater than 0 ${unit === "item" ? "items" : "kg"}.` };
@@ -767,6 +1281,8 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
       allergens: input.allergens?.trim() || "None specified",
       best_before: input.best_before || undefined,
       pickup_address: input.pickup_address.trim(),
+      latitude: input.latitude ?? null,
+      longitude: input.longitude ?? null,
       pickup_deadline: input.pickup_deadline,
       image_url: input.image_url,
       status: "AVAILABLE",
@@ -777,15 +1293,21 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
     return { ok: true, food };
   };
 
-  const updateListing = (
+  const updateListing = async (
     foodId: number,
-    patch: Partial<Omit<FoodItem, "food_id" | "provider_id" | "created_at">>
-  ) => {
+    patch: UpdateListingInput
+  ): Promise<{ ok: boolean; error?: string }> => {
     if (!session || session.role !== "PROVIDER" || !session.provider_id) {
       return { ok: false, error: "Only verified providers can edit listings." };
     }
-    if (isLive) return { ok: false, error: NOT_IN_API_MSG };
-    const existing = activeFood.find(
+    if (session.source === "api" && !isLive) {
+      return { ok: false, error: LIVE_ORACLE_UNAVAILABLE_MSG };
+    }
+    if (isLive && session.source !== "api") {
+      return { ok: false, error: "The demo session is no longer available. Sign in again." };
+    }
+    const listingSource = session.source === "api" ? providerListings : activeFood;
+    const existing = listingSource.find(
       (f) => f.food_id === foodId && f.provider_id === session.provider_id
     );
     if (!existing) {
@@ -798,12 +1320,63 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
       return { ok: false, error: "Discounted listings require a price above Rs 0/kg." };
     }
 
+    if (session.source === "api") {
+      if (!session.token) {
+        return { ok: false, error: "Your sign-in session has expired. Sign in again." };
+      }
+      if (patch.unit === "item") {
+        return { ok: false, error: "Live Oracle listings currently support quantities in kilograms." };
+      }
+
+      const categories: Record<FoodCategory, string> = {
+        COOKED_MEALS: "COOKED_MEALS",
+        BAKERY: "BAKERY",
+        FRUIT_VEG: "FRUITS_VEGETABLES",
+        PACKAGED: "PACKAGED_FOOD",
+        DAIRY: "DAIRY",
+        OTHER: "OTHER",
+      };
+      try {
+        await zweApi.updateProviderListing(session.token, foodId, {
+          food_name: patch.food_name ?? existing.food_name,
+          food_category: categories[patch.category ?? existing.category],
+          description: patch.description ?? existing.description,
+          listing_type: nextType,
+          price_per_kg: nextPrice,
+          allergens: patch.allergens ?? existing.allergens ?? "None specified",
+          collection_address: patch.pickup_address ?? existing.pickup_address,
+          latitude: patch.latitude === undefined ? existing.latitude ?? null : patch.latitude,
+          longitude: patch.longitude === undefined ? existing.longitude ?? null : patch.longitude,
+          ...(patch.image_base64
+            ? {
+                food_image_base64: patch.image_base64,
+                food_image_content_type: "image/jpeg" as const,
+              }
+            : patch.image_url !== undefined
+              ? { food_image_url: patch.image_url || null }
+              : {}),
+        });
+        await Promise.all([refreshLiveData(), refreshMyProviderDashboard()]);
+        return { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : "Could not update listing.",
+        };
+      }
+    }
+
     setActiveFood((prev) =>
       prev.map((f) =>
         f.food_id === foodId
           ? {
               ...f,
               ...patch,
+              image_url: patch.image_base64
+                ? `data:image/jpeg;base64,${patch.image_base64}`
+                : patch.image_url === undefined
+                  ? existing.image_url
+                  : patch.image_url || undefined,
               listing_type: nextType,
               price_per_kg_rs: nextPrice,
             }
@@ -813,8 +1386,37 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
     return { ok: true };
   };
 
-  const cancelListing = (foodId: number): { ok: boolean; error?: string } => {
-    if (isLive) return { ok: false, error: NOT_IN_API_MSG };
+  const cancelListing = async (foodId: number): Promise<{ ok: boolean; error?: string }> => {
+    if (!session || session.role !== "PROVIDER" || !session.provider_id) {
+      return { ok: false, error: "Only verified providers can cancel listings." };
+    }
+    if (session.source === "api" && !isLive) {
+      return { ok: false, error: LIVE_ORACLE_UNAVAILABLE_MSG };
+    }
+    if (isLive && session.source !== "api") {
+      return { ok: false, error: "The demo session is no longer available. Sign in again." };
+    }
+    if (session.source === "api") {
+      if (!session.token) {
+        return { ok: false, error: "Your sign-in session has expired. Sign in again." };
+      }
+      try {
+        await zweApi.cancelProviderListing(session.token, foodId);
+        await Promise.all([refreshLiveData(), refreshMyProviderDashboard()]);
+        return { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : "Could not cancel listing.",
+        };
+      }
+    }
+    const listing = activeFood.find(
+      (item) => item.food_id === foodId && item.provider_id === session.provider_id
+    );
+    if (!listing) {
+      return { ok: false, error: "Listing not found or not owned by this provider." };
+    }
     setActiveFood((prev) =>
       prev.map((f) => (f.food_id === foodId ? { ...f, status: "CANCELLED" } : f))
     );
@@ -828,23 +1430,51 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
     if (!session || session.role !== "CLIENT" || !session.client_id) {
       return { ok: false, error: "Please log in as a verified Client to claim food." };
     }
+    if (session.source === "api" && !isLive) {
+      return { ok: false, error: LIVE_ORACLE_UNAVAILABLE_MSG };
+    }
+    if (isLive && session.source !== "api") {
+      return { ok: false, error: "The demo session is no longer available. Sign in again." };
+    }
     const food = activeFood.find((f) => f.food_id === foodId);
-    if (!food || food.status !== "AVAILABLE" || new Date(food.pickup_deadline) < new Date()) {
+    if (
+      !food ||
+      food.status !== "AVAILABLE" ||
+      new Date(food.pickup_deadline).getTime() <= Date.now()
+    ) {
       return { ok: false, error: "This listing is no longer available." };
     }
-    if (qtyKg <= 0 || qtyKg > food.qty_left_kg) {
+    if (
+      !Number.isFinite(qtyKg) ||
+      qtyKg <= 0 ||
+      (food.unit === "item" && !Number.isInteger(qtyKg))
+    ) {
+      return {
+        ok: false,
+        error:
+          food.unit === "item"
+            ? "Enter a whole number of items."
+            : "Enter a valid quantity in kilograms.",
+      };
+    }
+    const normalizedQty =
+      food.unit === "item" ? qtyKg : Math.round(qtyKg * 1000) / 1000;
+    if (normalizedQty <= 0 || normalizedQty > food.qty_left_kg) {
       const unitLabel = food.unit === "item" ? "items" : "kg";
       return { ok: false, error: `Only ${food.qty_left_kg} ${unitLabel} left.` };
     }
 
-    if (isApiSession && session.token) {
+    if (session.source === "api") {
+      if (!session.token) {
+        return { ok: false, error: "Your sign-in session has expired. Sign in again." };
+      }
       try {
-        const res = await zweApi.claim(session.token, foodId, Math.round(qtyKg * 100) / 100);
+        const res = await zweApi.claim(session.token, foodId, normalizedQty);
         const claim: Claim = {
           claim_id: res.claim_id,
           food_id: foodId,
           client_id: session.client_id,
-          qty_kg: Math.round(qtyKg * 100) / 100,
+          qty_kg: normalizedQty,
           pickup_code: res.pickup_code,
           status: "RESERVED",
           claimed_at: new Date().toISOString(),
@@ -866,13 +1496,13 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
       claim_id: nextId,
       food_id: foodId,
       client_id: session.client_id,
-      qty_kg: Math.round(qtyKg * 100) / 100,
+      qty_kg: normalizedQty,
       pickup_code: generatePickupCode(),
       status: "RESERVED",
       claimed_at: new Date().toISOString(),
     };
 
-    const newLeft = Math.round((food.qty_left_kg - qtyKg) * 100) / 100;
+    const newLeft = Math.round((food.qty_left_kg - normalizedQty) * 1000) / 1000;
     setClaims((prev) => [claim, ...prev]);
     setActiveFood((prev) =>
       prev.map((f) =>
@@ -895,12 +1525,21 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
     if (!session || session.role !== "PROVIDER" || !session.provider_id) {
       return { ok: false, error: "Only verified providers can confirm pickups." };
     }
+    if (session.source === "api" && !isLive) {
+      return { ok: false, error: LIVE_ORACLE_UNAVAILABLE_MSG };
+    }
+    if (isLive && session.source !== "api") {
+      return { ok: false, error: "The demo session is no longer available. Sign in again." };
+    }
     const clean = pickupCode.trim().toUpperCase();
 
-    if (isApiSession && session.token) {
+    if (session.source === "api") {
+      if (!session.token) {
+        return { ok: false, error: "Your sign-in session has expired. Sign in again." };
+      }
       try {
         await zweApi.confirmPickup(session.token, clean);
-        refreshLiveData();
+        await Promise.all([refreshLiveData(), refreshMyProviderDashboard()]);
         return { ok: true };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : "Pickup confirmation failed." };
@@ -984,6 +1623,14 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
         clients,
         foodItems: activeFood,
         claims: activeClaims,
+        claimsLoading,
+        claimsError,
+        refreshMyClaims,
+        providerListings,
+        providerClaims,
+        providerDashboardLoading,
+        providerDashboardError,
+        refreshMyProviderDashboard,
         session,
         a11y,
         impact,
@@ -992,8 +1639,12 @@ export function ZweProvider({ children }: { children: React.ReactNode }) {
         refreshLiveData,
         demoMode,
         loginAsDemo,
-        loginAsAdmin,
         loginWithPassword,
+        loginWithAdminPassword,
+        updateProfilePhoto,
+        getMyProfile,
+        updateMyProfile,
+        updateMyPassword,
         logout,
         registerAccount,
         createListing,

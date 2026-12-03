@@ -7,8 +7,8 @@ import { CountUp } from "@/components/CountUp";
 interface ImpactStatsProps {
   impact: {
     kgDiverted: number;
-    mealsProvided: number;
-    co2eAvoided: number;
+    mealsProvided: number | null;
+    co2eAvoided: number | null;
     collections: number;
   };
   labels?: Partial<Record<"kg" | "meals" | "co2" | "collections", string>>;
@@ -61,7 +61,7 @@ export function ImpactStats({ impact, labels = {} }: ImpactStatsProps) {
               <Icon size={20} strokeWidth={2.2} />
             </span>
             <span className="zwe-stat-value">
-              <CountUp value={t.value} />
+              {t.value === null ? "—" : <CountUp value={t.value} />}
               {t.unit && <small>{t.unit}</small>}
             </span>
             <span className="zwe-stat-label">{t.label}</span>

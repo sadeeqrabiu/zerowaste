@@ -59,7 +59,7 @@ export function QrCodeBox({ code, size = 210 }: QrCodeBoxProps) {
           Generating QR…
         </div>
       )}
-      <div>
+      <div className="qr-card-details">
         <div style={{ fontSize: "0.78rem", color: "var(--zwe-charcoal-500)", fontWeight: 600 }}>
           PICKUP CODE (TYPE IF CAMERA UNAVAILABLE)
         </div>

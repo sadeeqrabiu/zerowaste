@@ -124,6 +124,9 @@ function formatStatusLabel(status: FoodItem["status"]): string {
 
 export function FoodCard({ item, provider, distanceKm, onClaim, actionSlot }: FoodCardProps) {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [mapVisible, setMapVisible] = useState(false);
+  const [directionsUrl, setDirectionsUrl] = useState("");
+  const [locationMessage, setLocationMessage] = useState("");
 
   const isItemUnit = item.unit === "item";
   const priceUnitLabel = isItemUnit ? "each" : "kg";
@@ -151,6 +154,46 @@ export function FoodCard({ item, provider, distanceKm, onClaim, actionSlot }: Fo
 
   const pickupClock = formatMauritiusClock(item.pickup_deadline);
   const pickupDate = formatMauritiusDate(item.pickup_deadline);
+  const latitude = item.latitude ?? provider?.latitude ?? null;
+  const longitude = item.longitude ?? provider?.longitude ?? null;
+  const mapUrl =
+    latitude !== null && longitude !== null
+      ? `https://www.openstreetmap.org/export/embed.html?${new URLSearchParams({
+          bbox: `${longitude - 0.008},${latitude - 0.008},${longitude + 0.008},${latitude + 0.008}`,
+          layer: "mapnik",
+          marker: `${latitude},${longitude}`,
+        }).toString()}`
+      : "";
+
+  const findDirections = () => {
+    setLocationMessage("");
+    if (latitude === null || longitude === null) {
+      setLocationMessage("A map location has not been added for this pickup.");
+      return;
+    }
+    if (!navigator.geolocation) {
+      setLocationMessage("This browser does not support device location.");
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        const origin = `${coords.latitude},${coords.longitude}`;
+        const destination = `${latitude},${longitude}`;
+        setDirectionsUrl(
+          `https://www.openstreetmap.org/directions?engine=fossgis_osrm_car&route=${encodeURIComponent(`${origin};${destination}`)}`
+        );
+        setLocationMessage("Your route is ready.");
+      },
+      (error) => {
+        setLocationMessage(
+          error.code === error.PERMISSION_DENIED
+            ? "Location access is blocked. Allow it in your browser settings to build a route."
+            : "Your device location could not be determined. Try again."
+        );
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+    );
+  };
 
   const priceBlock = (
     <div className="card-price-block">
@@ -277,6 +320,66 @@ export function FoodCard({ item, provider, distanceKm, onClaim, actionSlot }: Fo
             <MapPin size={15} strokeWidth={1.9} aria-hidden="true" />
             <span>{item.pickup_address}</span>
           </div>
+          {mapUrl && (
+            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-ghost-dark btn-sm"
+                aria-expanded={mapVisible}
+                onClick={() => setMapVisible((visible) => !visible)}
+              >
+                <MapPin size={14} aria-hidden="true" />
+                {mapVisible ? "Hide map" : "View map"}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost-dark btn-sm"
+                onClick={findDirections}
+              >
+                <Navigation size={14} aria-hidden="true" />
+                Get directions
+              </button>
+              {directionsUrl && (
+                <a
+                  className="btn btn-ghost-dark btn-sm"
+                  href={directionsUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Open route
+                </a>
+              )}
+              {locationMessage && (
+                <span role="status" style={{ flexBasis: "100%", fontSize: "0.78rem" }}>
+                  {locationMessage}
+                </span>
+              )}
+              {mapVisible && (
+                <div style={{ flexBasis: "100%" }}>
+                  <iframe
+                    title={`OpenStreetMap pickup location for ${item.food_name}`}
+                    src={mapUrl}
+                    loading="lazy"
+                    style={{
+                      display: "block",
+                      width: "100%",
+                      height: 170,
+                      border: "1px solid var(--zwe-charcoal-100)",
+                      borderRadius: 9,
+                    }}
+                  />
+                  <a
+                    href={`https://www.openstreetmap.org/?mlat=${latitude}&mlon=${longitude}#map=16/${latitude}/${longitude}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{ fontSize: "0.76rem" }}
+                  >
+                    © OpenStreetMap contributors
+                  </a>
+                </div>
+              )}
+            </div>
+          )}
 
           {item.allergens && item.allergens !== "None" && (
             <div className="card-allergens">

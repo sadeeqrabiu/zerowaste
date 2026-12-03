@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { X, CheckCircle2, LogIn } from "lucide-react";
 import { Claim, FoodItem } from "@/types/zwe";
@@ -20,19 +20,68 @@ export function ClaimModal({ item, onClose }: ClaimModalProps) {
   const [createdClaim, setCreatedClaim] = useState<Claim | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  useEffect(() => {
+    setQty(item ? String(Math.min(10, item.qty_left_kg)) : "5");
+    setError("");
+    setCreatedClaim(null);
+    setSubmitting(false);
+  }, [item?.food_id, item?.qty_left_kg]);
+
   if (!item) return null;
 
   const provider = getProviderById(item.provider_id);
+  const latitude = item.latitude ?? provider?.latitude ?? null;
+  const longitude = item.longitude ?? provider?.longitude ?? null;
+  const mapPreview =
+    latitude !== null && longitude !== null ? (
+      <div>
+        <iframe
+          title={`OpenStreetMap pickup location for ${item.food_name}`}
+          src={`https://www.openstreetmap.org/export/embed.html?${new URLSearchParams({
+            bbox: `${longitude - 0.008},${latitude - 0.008},${longitude + 0.008},${latitude + 0.008}`,
+            layer: "mapnik",
+            marker: `${latitude},${longitude}`,
+          }).toString()}`}
+          loading="lazy"
+          style={{
+            display: "block",
+            width: "100%",
+            height: 190,
+            border: "1px solid var(--zwe-charcoal-100)",
+            borderRadius: 10,
+          }}
+        />
+        <a
+          href={`https://www.openstreetmap.org/?mlat=${latitude}&mlon=${longitude}#map=16/${latitude}/${longitude}`}
+          target="_blank"
+          rel="noreferrer"
+          style={{ fontSize: "0.8rem" }}
+        >
+          View pickup location · © OpenStreetMap contributors
+        </a>
+      </div>
+    ) : null;
   const unit = item.unit === "item" ? "item" : "kg";
   const unitPlural = unit === "item" ? "items" : "kg";
-  const stepVal = unit === "item" ? 1 : 0.5;
+  const stepVal = unit === "item" ? 1 : 0.001;
+  const halfQuantity =
+    unit === "item"
+      ? Math.max(1, Math.floor(item.qty_left_kg / 2))
+      : Math.min(
+          item.qty_left_kg,
+          Math.max(0.001, Math.round((item.qty_left_kg / 2) * 1000) / 1000)
+        );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
     const parsed = parseFloat(qty);
-    if (isNaN(parsed) || parsed <= 0) {
-      setError("Enter a valid quantity in kilograms.");
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setError(`Enter a valid quantity in ${unitPlural}.`);
+      return;
+    }
+    if (unit === "item" && !Number.isInteger(parsed)) {
+      setError("Enter a whole number of items.");
       return;
     }
     if (submitting) return;
@@ -55,7 +104,7 @@ export function ClaimModal({ item, onClose }: ClaimModalProps) {
       aria-modal="true"
       aria-labelledby="claim-modal-title"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !submitting) onClose();
       }}
     >
       <div className="modal-sheet">
@@ -68,6 +117,7 @@ export function ClaimModal({ item, onClose }: ClaimModalProps) {
             className="icon-btn"
             onClick={onClose}
             aria-label="Close modal"
+            disabled={submitting}
           >
             <X size={20} aria-hidden="true" />
           </button>
@@ -90,6 +140,7 @@ export function ClaimModal({ item, onClose }: ClaimModalProps) {
               <div>
                 <strong>Pickup address:</strong> {item.pickup_address}
               </div>
+              {mapPreview}
               <div>
                 <strong>Pickup deadline:</strong> {formatMauritiusTime(item.pickup_deadline)} (MUT)
               </div>
@@ -125,18 +176,18 @@ export function ClaimModal({ item, onClose }: ClaimModalProps) {
                 <button
                   type="button"
                   className="btn btn-primary btn-block"
-                  onClick={() => loginAsDemo("kitchen@demo.example")}
+                  onClick={() => loginAsDemo("lantern.table@example.invalid")}
                 >
-                  Continue as Demo Community Kitchen (Pamplemousses)
+                  Continue as Lantern Table Community Kitchen (Port Louis)
                 </button>
               )}
               {demoMode && (
                 <button
                   type="button"
                   className="btn btn-secondary btn-block"
-                  onClick={() => loginAsDemo("shelter@demo.example")}
+                  onClick={() => loginAsDemo("northstar.shelter@example.invalid")}
                 >
-                  Continue as Demo Shelter (Port Louis)
+                  Continue as Northstar Family Shelter (Curepipe)
                 </button>
               )}
               <Link href="/login" className="btn btn-secondary btn-block" onClick={onClose}>
@@ -166,6 +217,7 @@ export function ClaimModal({ item, onClose }: ClaimModalProps) {
                   ? "FREE"
                   : `Rs ${item.price_per_kg_rs}/${unit}`}
               </div>
+              {mapPreview}
             </div>
 
             <div className="form-group">
@@ -187,15 +239,9 @@ export function ClaimModal({ item, onClose }: ClaimModalProps) {
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  onClick={() => {
-                    const half =
-                      unit === "item"
-                        ? Math.max(1, Math.floor(item.qty_left_kg / 2))
-                        : Math.max(0.5, Math.round((item.qty_left_kg / 2) * 10) / 10);
-                    setQty(String(half));
-                  }}
+                  onClick={() => setQty(String(halfQuantity))}
                 >
-                  Half ({unit === "item" ? Math.max(1, Math.floor(item.qty_left_kg / 2)) : Math.round((item.qty_left_kg / 2) * 10) / 10} {unitPlural})
+                  Half ({halfQuantity} {unitPlural})
                 </button>
                 <button
                   type="button"
@@ -211,7 +257,7 @@ export function ClaimModal({ item, onClose }: ClaimModalProps) {
               <div style={{ fontSize: "0.88rem", color: "var(--zwe-charcoal-700)" }}>
                 Estimated total at pickup:{" "}
                 <strong>
-                  Rs {Math.round(parseFloat(qty) * item.price_per_kg_rs)}
+                  Rs {(Math.round(parseFloat(qty) * item.price_per_kg_rs * 100) / 100).toFixed(2)}
                 </strong>{" "}
                 (paid on collection)
               </div>
@@ -223,7 +269,12 @@ export function ClaimModal({ item, onClose }: ClaimModalProps) {
               <button type="submit" className="btn btn-primary btn-block" disabled={submitting}>
                 {submitting ? "Reserving…" : <>Confirm Claim &amp; Generate QR</>}
               </button>
-              <button type="button" className="btn btn-secondary" onClick={onClose}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={onClose}
+                disabled={submitting}
+              >
                 Cancel
               </button>
             </div>

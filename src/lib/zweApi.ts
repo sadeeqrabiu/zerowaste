@@ -6,6 +6,7 @@
 import type {
   Claim,
   ClaimStatus,
+  BusinessType,
   FoodCategory,
   FoodItem,
   FoodStatus,
@@ -36,6 +37,7 @@ export interface ApiFood {
   food_image_url: string | null;
   provider_id: number;
   provider_name: string | null;
+  provider_business_type?: string | null;
   total_quantity_kg: number;
   remaining_quantity_kg: number;
   listing_type: string;
@@ -54,16 +56,16 @@ export interface ApiFood {
 
 interface ApiImpactSummary {
   total_kg: number;
-  estimated_meals: number;
-  co2e_avoided_kg: number;
+  estimated_meals: number | null;
+  co2e_avoided_kg: number | null;
   confirmed_collections: number;
 }
 
 interface ApiImpactCategory {
   food_category: string;
   food_redistributed_kg: number;
-  estimated_meals: number;
-  co2e_avoided_kg: number;
+  estimated_meals: number | null;
+  co2e_avoided_kg: number | null;
   confirmed_collections: number;
 }
 
@@ -92,11 +94,37 @@ interface ApiReceiverClaim {
   payment_status: string | null;
 }
 
+interface ApiProviderClaim extends ApiReceiverClaim {
+  receiver_id: number;
+  receiver_name: string | null;
+}
+
+interface ApiProviderDashboard {
+  listings: ApiFood[];
+  claims: ApiProviderClaim[];
+}
+
+interface UpdateProviderListingInput {
+  food_name: string;
+  food_category: string;
+  description: string;
+  listing_type: ListingType;
+  price_per_kg: number;
+  allergens: string;
+  collection_address: string;
+  latitude: number | null;
+  longitude: number | null;
+  food_image_url?: string | null;
+  food_image_base64?: string;
+  food_image_content_type?: "image/jpeg";
+}
+
 interface ApiLoginResponse {
   success: boolean;
   role?: string;
   name?: string | null;
   displayName?: string | null;
+  profileImageUrl?: string | null;
   email?: string | null;
   providerId?: number | null;
   receiverId?: number | null;
@@ -189,6 +217,7 @@ const CATEGORY_MAP: Record<string, FoodCategory> = {
   FRUITS_VEGETABLES: "FRUIT_VEG",
   FRUIT_VEG: "FRUIT_VEG",
   PACKAGED: "PACKAGED",
+  PACKAGED_FOOD: "PACKAGED",
   DAIRY: "DAIRY",
   OTHER: "OTHER",
 };
@@ -213,6 +242,23 @@ const CLAIM_STATUS: Record<string, ClaimStatus> = {
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
+function toBusinessType(raw: string | null | undefined): BusinessType {
+  switch ((raw ?? "").toUpperCase()) {
+    case "HOTEL":
+      return "HOTEL";
+    case "RESTAURANT":
+      return "RESTAURANT";
+    case "BAKERY":
+      return "BAKERY";
+    case "SUPERMARKET":
+      return "SUPERMARKET";
+    case "CAFE":
+      return "CAFE";
+    default:
+      return "OTHER";
+  }
+}
+
 export function mapFood(f: ApiFood): FoodItem {
   const listingType: ListingType = f.listing_type === "FREE" ? "FREE" : "DISCOUNTED";
   return {
@@ -230,6 +276,8 @@ export function mapFood(f: ApiFood): FoodItem {
       !f.allergens || /^none( declared)?$/i.test(f.allergens.trim()) ? "None" : f.allergens,
     best_before: f.best_before_date ?? undefined,
     pickup_address: f.collection_address ?? "",
+    latitude: f.latitude,
+    longitude: f.longitude,
     pickup_deadline: f.collection_deadline,
     image_url: f.food_image_url ?? undefined,
     status: STATUS_MAP[f.listing_status] ?? "AVAILABLE",
@@ -237,10 +285,7 @@ export function mapFood(f: ApiFood): FoodItem {
   };
 }
 
-/**
- * The API has no providers endpoint yet, so providers are derived from the
- * listings (name + coordinates). business_type is unknown until one exists.
- */
+/** The public food feed also carries provider type, so source filters remain accurate in live mode. */
 export function providersFromFood(rows: ApiFood[]): Provider[] {
   const seen = new Map<number, Provider>();
   for (const f of rows) {
@@ -248,11 +293,11 @@ export function providersFromFood(rows: ApiFood[]): Provider[] {
     seen.set(f.provider_id, {
       provider_id: f.provider_id,
       business_name: f.provider_name ?? `Provider #${f.provider_id}`,
-      business_type: "OTHER",
+      business_type: toBusinessType(f.provider_business_type),
       email: "",
       address: f.collection_address ?? "",
-      latitude: f.latitude ?? -20.1609,
-      longitude: f.longitude ?? 57.5012,
+      latitude: f.latitude,
+      longitude: f.longitude,
       verification_status: "VERIFIED",
       created_at: f.created_at,
     });
@@ -279,30 +324,182 @@ function mapReceiverClaim(c: ApiReceiverClaim, clientId: number): Claim {
   };
 }
 
+function mapProviderClaim(c: ApiProviderClaim): Claim {
+  return {
+    ...mapReceiverClaim(c, c.receiver_id),
+    client_name: c.receiver_name ?? undefined,
+  };
+}
+
 /* ------------------------------------------------------------------ */
 /* Public types returned to the app                                    */
 /* ------------------------------------------------------------------ */
 
 export interface LiveImpact {
   kgDiverted: number;
-  mealsProvided: number;
-  co2eAvoided: number;
+  mealsProvided: number | null;
+  co2eAvoided: number | null;
   collections: number;
 }
 
 export interface ImpactBreakdown {
-  categories: { cat: FoodCategory; kg: number; meals: number; co2e: number; collections: number }[];
+  categories: {
+    cat: FoodCategory;
+    kg: number;
+    meals: number | null;
+    co2e: number | null;
+    collections: number;
+  }[];
   monthly: { month: string; kg: number; collections: number }[];
+}
+
+export interface DerivedInsights {
+  summary: {
+    listedKg: number;
+    collectedKg: number;
+    recoveryRatePct: number | null;
+    medianResponseMinutes: number | null;
+    pickupReliabilityPct: number | null;
+    estimatedMeals: number | null;
+    co2eAvoidedKg: number | null;
+    factorCoveredCollections: number;
+    factorMissingCollections: number;
+  };
+  categories: {
+    category: FoodCategory;
+    listingCount: number;
+    listedKg: number;
+    collectedKg: number;
+    recoveryRatePct: number | null;
+    medianResponseMinutes: number | null;
+    pickupReliabilityPct: number | null;
+    estimatedMeals: number | null;
+    co2eAvoidedKg: number | null;
+  }[];
+  localities: {
+    locality: string;
+    category: FoodCategory;
+    listingCount: number;
+    offeredKg: number;
+    observedClaimKg: number;
+    unclaimedOrPendingKg: number;
+    observedClaimRatePct: number | null;
+  }[];
+  atRisk: {
+    foodId: number;
+    foodName: string;
+    category: FoodCategory;
+    providerName: string;
+    pickupAddress: string;
+    remainingKg: number;
+    hoursLeft: number;
+    deadline: string;
+    historyScope: "CATEGORY" | "NETWORK";
+    historyListingCount: number;
+    medianResponseMinutes: number | null;
+    estimatedUnclaimedKg: number | null;
+  }[];
+  factors: {
+    category: FoodCategory;
+    mealsPerKg: number | null;
+    co2eKgPerKg: number | null;
+    sourceName: string;
+    sourceUrl: string | null;
+    sourcePublicationYear: number | null;
+  }[];
+}
+
+export interface OwnProfile {
+  role: "PROVIDER" | "CLIENT";
+  name: string;
+  contactName: string;
+  phone: string;
+  address: string;
+  latitude: number | null;
+  longitude: number | null;
+  profileImageUrl: string | null;
+}
+
+export type OwnProfileInput = Omit<OwnProfile, "role" | "profileImageUrl">;
+
+interface ApiDerivedSummary {
+  listed_kg: number;
+  collected_kg: number;
+  recovery_rate_pct: number | null;
+  median_response_minutes: number | null;
+  pickup_reliability_pct: number | null;
+  estimated_meals: number | null;
+  co2e_avoided_kg: number | null;
+  factor_covered_collections: number;
+  factor_missing_collections: number;
+}
+
+interface ApiDerivedCategory {
+  food_category: string;
+  listing_count: number;
+  listed_kg: number;
+  collected_kg: number;
+  recovery_rate_pct: number | null;
+  median_response_minutes: number | null;
+  pickup_reliability_pct: number | null;
+  estimated_meals: number | null;
+  co2e_avoided_kg: number | null;
+}
+
+interface ApiDerivedLocality {
+  pickup_locality: string;
+  food_category: string;
+  listing_count: number;
+  offered_kg: number;
+  observed_claim_kg: number;
+  unclaimed_or_pending_kg: number;
+  observed_claim_rate_pct: number | null;
+}
+
+interface ApiDerivedRisk {
+  food_id: number;
+  food_name: string;
+  food_category: string;
+  provider_name: string;
+  collection_address: string;
+  remaining_quantity_kg: number;
+  hours_left: number;
+  collection_deadline: string;
+  history_scope: "CATEGORY" | "NETWORK";
+  history_listing_count: number;
+  median_response_minutes: number | null;
+  estimated_unclaimed_kg: number | null;
+}
+
+interface ApiImpactFactor {
+  food_category: string;
+  meals_per_kg: number | null;
+  co2e_kg_per_kg: number | null;
+  source_name: string;
+  source_url: string | null;
+  source_publication_year: number | null;
+}
+
+interface ApiOwnProfile {
+  role: "PROVIDER" | "CLIENT";
+  name: string;
+  contact_name: string | null;
+  phone: string | null;
+  address: string;
+  latitude: number | null;
+  longitude: number | null;
+  profile_image_url: string | null;
 }
 
 export interface ApiLogin {
   role: UserRole;
   name?: string;
+  profileImageUrl?: string;
   providerId?: number;
   clientId?: number;
   verificationStatus?: string;
   accountStatus?: string;
-  token: string;
+  token?: string;
 }
 
 export interface RegisterPayload {
@@ -313,6 +510,40 @@ export interface RegisterPayload {
   subType: string;
   phone?: string;
   address?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+}
+
+export interface CreateListingPayload {
+  food_name: string;
+  category: FoodCategory;
+  description: string;
+  image_url?: string;
+  image_base64?: string;
+  quantity_kg: number;
+  listing_type: ListingType;
+  price_per_kg: number;
+  allergens: string;
+  pickup_address: string;
+  latitude: number | null;
+  longitude: number | null;
+  pickup_deadline: string;
+}
+
+function toMauritiusWallTime(isoDate: string): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Indian/Mauritius",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(isoDate));
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((value) => value.type === type)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}:${part("second")}`;
 }
 
 /** Backend role names differ from the frontend's (RECEIVER = CLIENT). */
@@ -340,6 +571,69 @@ export const zweApi = {
     return mapFood(await request<ApiFood>(`food/${id}`));
   },
 
+  async createListing(
+    token: string,
+    input: CreateListingPayload
+  ): Promise<{ food_id: number }> {
+    const categories: Record<FoodCategory, string> = {
+      COOKED_MEALS: "COOKED_MEALS",
+      BAKERY: "BAKERY",
+      FRUIT_VEG: "FRUITS_VEGETABLES",
+      PACKAGED: "PACKAGED_FOOD",
+      DAIRY: "DAIRY",
+      OTHER: "OTHER",
+    };
+    return request<{ food_id: number }>("provider/me/listings", {
+      method: "POST",
+      token,
+      body: JSON.stringify({
+        food_name: input.food_name,
+        food_category: categories[input.category],
+        description: input.description,
+        food_image_url: input.image_url ?? null,
+        token,
+        ...(input.image_base64
+          ? {
+              food_image_base64: input.image_base64,
+              food_image_content_type: "image/jpeg",
+            }
+          : {}),
+        quantity_kg: input.quantity_kg,
+        listing_type: input.listing_type,
+        price_per_kg: input.price_per_kg,
+        allergens: input.allergens,
+        food_safety_notes: null,
+        best_before_date: null,
+        collection_address: input.pickup_address,
+        latitude: input.latitude,
+        longitude: input.longitude,
+        collection_deadline: toMauritiusWallTime(input.pickup_deadline),
+      }),
+    });
+  },
+
+  async updateProviderListing(
+    token: string,
+    foodId: number,
+    input: UpdateProviderListingInput
+  ): Promise<{ success: boolean }> {
+    return request<{ success: boolean }>(`provider/me/listings/${foodId}`, {
+      method: "PUT",
+      token,
+      body: JSON.stringify({ ...input, token }),
+      fallbackError: "Oracle could not update this listing.",
+    });
+  },
+
+  async cancelProviderListing(token: string, foodId: number): Promise<{ success: boolean }> {
+    return request<{ success: boolean }>(`provider/me/listings/${foodId}/cancel`, {
+      method: "POST",
+      token,
+      body: JSON.stringify({ token }),
+      fallbackError: "Oracle could not cancel this listing.",
+    });
+  },
+
   /** GET impact/summary + impact/categories + impact/monthly */
   async impact(): Promise<{ summary: LiveImpact; breakdown: ImpactBreakdown }> {
     const [s, cats, months] = await Promise.all([
@@ -350,16 +644,19 @@ export const zweApi = {
     return {
       summary: {
         kgDiverted: round1(s.total_kg ?? 0),
-        mealsProvided: Math.round(s.estimated_meals ?? 0),
-        co2eAvoided: round1(s.co2e_avoided_kg ?? 0),
+        mealsProvided:
+          s.estimated_meals == null ? null : Math.round(s.estimated_meals),
+        co2eAvoided:
+          s.co2e_avoided_kg == null ? null : round1(s.co2e_avoided_kg),
         collections: s.confirmed_collections ?? 0,
       },
       breakdown: {
         categories: cats.map((c) => ({
           cat: toCategory(c.food_category),
           kg: round1(c.food_redistributed_kg ?? 0),
-          meals: Math.round(c.estimated_meals ?? 0),
-          co2e: round1(c.co2e_avoided_kg ?? 0),
+          meals: c.estimated_meals == null ? null : Math.round(c.estimated_meals),
+          co2e:
+            c.co2e_avoided_kg == null ? null : round1(c.co2e_avoided_kg),
           collections: c.confirmed_collections ?? 0,
         })),
         monthly: months
@@ -373,24 +670,204 @@ export const zweApi = {
     };
   },
 
-  /** POST auth/login. Backend role RECEIVER maps to the frontend CLIENT. */
-  async login(email: string, password: string): Promise<ApiLogin> {
-    const res = await request<ApiLoginResponse>("auth/login", {
-      method: "POST",
-      body: JSON.stringify({ email, password }),
-      fallbackError: "Invalid email or password.",
-    });
-    if (!res?.success || !res.token) {
-      throw new ZweApiError(res?.message ?? "Invalid email or password.", 401);
-    }
+  /** Derived, aggregate metrics for the Impact dashboard. */
+  async derivedInsights(): Promise<DerivedInsights> {
+    const [summary, categories, localities, atRisk, factors] = await Promise.all([
+      request<ApiDerivedSummary>("insights/summary"),
+      getAll<ApiDerivedCategory>("insights/categories"),
+      getAll<ApiDerivedLocality>("insights/localities"),
+      getAll<ApiDerivedRisk>("insights/at-risk"),
+      getAll<ApiImpactFactor>("insights/factors"),
+    ]);
+
     return {
-      role: toRole(res.role),
-      name: res.name ?? res.displayName ?? undefined,
-      providerId: res.providerId ?? undefined,
-      clientId: res.receiverId ?? undefined,
-      verificationStatus: res.verificationStatus ?? undefined,
-      accountStatus: res.accountStatus ?? undefined,
-      token: res.token,
+      summary: {
+        listedKg: round1(summary.listed_kg ?? 0),
+        collectedKg: round1(summary.collected_kg ?? 0),
+        recoveryRatePct: summary.recovery_rate_pct,
+        medianResponseMinutes: summary.median_response_minutes,
+        pickupReliabilityPct: summary.pickup_reliability_pct,
+        estimatedMeals: summary.estimated_meals,
+        co2eAvoidedKg:
+          summary.co2e_avoided_kg == null
+            ? null
+            : round1(summary.co2e_avoided_kg),
+        factorCoveredCollections: summary.factor_covered_collections ?? 0,
+        factorMissingCollections: summary.factor_missing_collections ?? 0,
+      },
+      categories: categories.map((row) => ({
+        category: toCategory(row.food_category),
+        listingCount: row.listing_count,
+        listedKg: round1(row.listed_kg),
+        collectedKg: round1(row.collected_kg),
+        recoveryRatePct: row.recovery_rate_pct,
+        medianResponseMinutes: row.median_response_minutes,
+        pickupReliabilityPct: row.pickup_reliability_pct,
+        estimatedMeals: row.estimated_meals,
+        co2eAvoidedKg: row.co2e_avoided_kg,
+      })),
+      localities: localities.map((row) => ({
+        locality: row.pickup_locality,
+        category: toCategory(row.food_category),
+        listingCount: row.listing_count,
+        offeredKg: round1(row.offered_kg),
+        observedClaimKg: round1(row.observed_claim_kg),
+        unclaimedOrPendingKg: round1(row.unclaimed_or_pending_kg),
+        observedClaimRatePct: row.observed_claim_rate_pct,
+      })),
+      atRisk: atRisk.map((row) => ({
+        foodId: row.food_id,
+        foodName: row.food_name,
+        category: toCategory(row.food_category),
+        providerName: row.provider_name,
+        pickupAddress: row.collection_address,
+        remainingKg: round1(row.remaining_quantity_kg),
+        hoursLeft: row.hours_left,
+        deadline: row.collection_deadline,
+        historyScope: row.history_scope,
+        historyListingCount: row.history_listing_count,
+        medianResponseMinutes: row.median_response_minutes,
+        estimatedUnclaimedKg:
+          row.estimated_unclaimed_kg == null
+            ? null
+            : round1(row.estimated_unclaimed_kg),
+      })),
+      factors: factors.map((row) => ({
+        category: toCategory(row.food_category),
+        mealsPerKg: row.meals_per_kg,
+        co2eKgPerKg: row.co2e_kg_per_kg,
+        sourceName: row.source_name,
+        sourceUrl: row.source_url,
+        sourcePublicationYear: row.source_publication_year,
+      })),
+    };
+  },
+
+  async myProfile(token: string): Promise<OwnProfile> {
+    const profile = await request<ApiOwnProfile>("profile/me/read", {
+      method: "POST",
+      token,
+      body: JSON.stringify({ token }),
+    });
+    return {
+      role: profile.role,
+      name: profile.name,
+      contactName: profile.contact_name ?? "",
+      phone: profile.phone ?? "",
+      address: profile.address,
+      latitude: profile.latitude,
+      longitude: profile.longitude,
+      profileImageUrl: profile.profile_image_url,
+    };
+  },
+
+  async updateMyProfile(token: string, input: OwnProfileInput): Promise<OwnProfile> {
+    const profile = await request<ApiOwnProfile>("profile/me/update", {
+      method: "POST",
+      token,
+      body: JSON.stringify({
+        token,
+        name: input.name,
+        contact_name: input.contactName,
+        phone: input.phone,
+        address: input.address,
+        latitude: input.latitude,
+        longitude: input.longitude,
+      }),
+    });
+    return {
+      role: profile.role,
+      name: profile.name,
+      contactName: profile.contact_name ?? "",
+      phone: profile.phone ?? "",
+      address: profile.address,
+      latitude: profile.latitude,
+      longitude: profile.longitude,
+      profileImageUrl: profile.profile_image_url,
+    };
+  },
+
+  /** POST through the same-origin auth route so admin tokens stay HttpOnly. */
+  async login(
+    email: string,
+    password: string,
+    expectedRole?: "PROVIDER" | "RECEIVER" | "ADMIN"
+  ): Promise<ApiLogin> {
+    let response: Response;
+    try {
+      response = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password, ...(expectedRole ? { expectedRole } : {}) }),
+        cache: "no-store",
+      });
+    } catch {
+      throw new ZweApiError("You appear to be offline.", 0);
+    }
+
+    let result: unknown;
+    try {
+      result = await response.json();
+    } catch {
+      throw new ZweApiError("The sign-in service returned an unreadable response.", 502);
+    }
+
+    if (
+      typeof result !== "object" ||
+      result === null ||
+      !("success" in result) ||
+      result.success !== true ||
+      !("role" in result) ||
+      typeof result.role !== "string"
+    ) {
+      const message =
+        typeof result === "object" &&
+        result !== null &&
+        "message" in result &&
+        typeof result.message === "string"
+          ? result.message
+          : "Invalid email or password.";
+      throw new ZweApiError(message, response.status || 401);
+    }
+    if (!response.ok) {
+      const message =
+        "message" in result && typeof result.message === "string"
+          ? result.message
+          : "Invalid email or password.";
+      throw new ZweApiError(message, response.status);
+    }
+    if (result.role !== "ADMIN" && (!("token" in result) || typeof result.token !== "string" || !result.token)) {
+      throw new ZweApiError("The sign-in service did not return a user session.", 502);
+    }
+    const token = "token" in result && typeof result.token === "string" ? result.token : undefined;
+
+    return {
+      role: toRole(result.role),
+      name:
+        "name" in result && typeof result.name === "string"
+          ? result.name
+          : undefined,
+      profileImageUrl:
+        "profileImageUrl" in result && typeof result.profileImageUrl === "string"
+          ? result.profileImageUrl
+          : undefined,
+      providerId:
+        "providerId" in result && typeof result.providerId === "number"
+          ? result.providerId
+          : undefined,
+      clientId:
+        "receiverId" in result && typeof result.receiverId === "number"
+          ? result.receiverId
+          : undefined,
+      verificationStatus:
+        "verificationStatus" in result && typeof result.verificationStatus === "string"
+          ? result.verificationStatus
+          : undefined,
+      accountStatus:
+        "accountStatus" in result && typeof result.accountStatus === "string"
+          ? result.accountStatus
+          : undefined,
+      token,
     };
   },
 
@@ -412,6 +889,8 @@ export const zweApi = {
         password: input.password,
         phone: input.phone || null,
         address: input.address || null,
+        latitude: input.latitude ?? null,
+        longitude: input.longitude ?? null,
         sub_type: input.subType,
         subType: input.subType,
         ...(isProvider
@@ -446,9 +925,9 @@ export const zweApi = {
     return request<{ claim_id: number; pickup_code: string; claim_status: string }>("claims", {
       method: "POST",
       token,
-      body: JSON.stringify({ food_id: foodId, quantity_kg: quantityKg }),
+      body: JSON.stringify({ token, food_id: foodId, quantity_kg: quantityKg }),
       fallbackError:
-        "The claim was refused. The listing may have less left than requested, or your account may not be a verified receiver.",
+        "The claim could not be completed. Refresh the listing and check that your receiver account is verified and active.",
     });
   },
 
@@ -462,10 +941,32 @@ export const zweApi = {
     });
   },
 
-  /** GET receiver/me/claims */
+  /** POST receiver/me/claims using the signed token in the JSON body. */
   async myClaims(token: string, clientId: number): Promise<Claim[]> {
-    const rows = await getAll<ApiReceiverClaim>("receiver/me/claims", token);
-    return rows.map((r) => mapReceiverClaim(r, clientId));
+    const response = await request<OrdsCollection<ApiReceiverClaim>>("receiver/me/claims", {
+      method: "POST",
+      token,
+      body: JSON.stringify({ token }),
+      fallbackError: "Your saved claims could not be loaded. Try again.",
+    });
+    return (response.items ?? []).map((row) => mapReceiverClaim(row, clientId));
+  },
+
+  /** POST provider/me/dashboard using the signed token in the JSON body. */
+  async providerDashboard(token: string): Promise<{ listings: FoodItem[]; claims: Claim[] }> {
+    const response = await request<ApiProviderDashboard>("provider/me/dashboard", {
+      method: "POST",
+      token,
+      body: JSON.stringify({ token }),
+      fallbackError: "Your provider listings and claims could not be loaded. Try again.",
+    });
+    if (!Array.isArray(response.listings) || !Array.isArray(response.claims)) {
+      throw new Error("Oracle returned an invalid provider dashboard response.");
+    }
+    return {
+      listings: response.listings.map(mapFood),
+      claims: response.claims.map(mapProviderClaim),
+    };
   },
 
   /** POST pickup/confirm (provider only) */
@@ -473,7 +974,7 @@ export const zweApi = {
     return request<{ success: boolean; claim_status: string }>("pickup/confirm", {
       method: "POST",
       token,
-      body: JSON.stringify({ pickup_code: pickupCode }),
+      body: JSON.stringify({ token, pickup_code: pickupCode }),
       fallbackError: "Code not found, already used, or not for your listings.",
     });
   },

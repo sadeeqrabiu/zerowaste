@@ -41,7 +41,7 @@ const STEPS = [
   {
     icon: QrCode,
     title: "Scan at pickup",
-    body: "Every collection is confirmed by scanning a QR pass or typing its 8-character code.",
+    body: "Every collection is confirmed by scanning a QR pass or entering its full 64-character pickup code.",
   },
   {
     icon: BarChart3,
@@ -78,7 +78,7 @@ function HeroPass({ item, providerName }: { item?: FoodItem; providerName?: stri
           <div className="pass-meta">
             <div>
               <MapPin size={13} />
-              <strong>{providerName ?? "Demo Bakery"}</strong>
+              <strong>{providerName ?? "Tideglass Bakehouse"}</strong>
             </div>
             <div>
               <Utensils size={13} />
@@ -159,7 +159,9 @@ export default function HomePage() {
           <div className="hero-float hero-float--bottom" aria-hidden="true">
             <span className="hero-float-icon"><Utensils size={17} /></span>
             <span>
-              <strong><CountUp value={impact.mealsProvided} /> meals</strong>
+              <strong>
+                {impact.mealsProvided === null ? "—" : <CountUp value={impact.mealsProvided} />} meals
+              </strong>
               shared on the island
             </span>
           </div>
@@ -170,14 +172,9 @@ export default function HomePage() {
       <section className="section" aria-labelledby="impact-heading">
         <div className="section-header">
           <div>
-            <span className="section-eyebrow">Live island impact</span>
             <h2 id="impact-heading" className="section-title">
               Every number here was picked up and scanned
             </h2>
-            <p className="section-subtitle">
-              Only QR-confirmed collections count, so nothing is double-counted or estimated
-              from listings.
-            </p>
           </div>
           <Link href="/impact" className="btn btn-secondary">
             Full dashboard
@@ -187,11 +184,9 @@ export default function HomePage() {
         <ImpactStats impact={impact} />
       </section>
 
-      {/* ---------- How it works ---------- */}
       <section className="section" aria-labelledby="how-heading">
         <div className="section-header">
           <div>
-            <span className="section-eyebrow">How it works</span>
             <h2 id="how-heading" className="section-title">
               From surplus to supper in four steps
             </h2>
@@ -220,13 +215,9 @@ export default function HomePage() {
       <section className="section" aria-labelledby="featured-heading">
         <div className="section-header">
           <div>
-            <span className="section-eyebrow">Available now</span>
             <h2 id="featured-heading" className="section-title">
               Fresh surplus near you
             </h2>
-            <p className="section-subtitle">
-              Anyone can browse. Verified clients sign in to claim.
-            </p>
           </div>
           <Link href="/marketplace" className="btn btn-primary">
             See all listings

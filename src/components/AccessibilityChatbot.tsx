@@ -22,20 +22,114 @@ interface ChatAction {
   onClick: () => void;
 }
 
+interface ChatFoodListing {
+  name: string;
+  category: string;
+  remainingKg: number;
+  listingType: string;
+  pricePerKg: number | null;
+  currency: string;
+  provider: string;
+  address: string;
+  deadline: string;
+  allergens: string | null;
+  safetyNotes: string | null;
+}
+
 interface ChatMessage {
   id: string;
   sender: "bot" | "user";
   text: string;
   actions?: ChatAction[];
+  foodListings?: ChatFoodListing[];
+  spokenText?: string;
+}
+
+function isChatFoodListing(value: unknown): value is ChatFoodListing {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  return (
+    "name" in value &&
+    typeof value.name === "string" &&
+    "category" in value &&
+    typeof value.category === "string" &&
+    "remainingKg" in value &&
+    typeof value.remainingKg === "number" &&
+    "listingType" in value &&
+    typeof value.listingType === "string" &&
+    "pricePerKg" in value &&
+    (typeof value.pricePerKg === "number" || value.pricePerKg === null) &&
+    "currency" in value &&
+    typeof value.currency === "string" &&
+    "provider" in value &&
+    typeof value.provider === "string" &&
+    "address" in value &&
+    typeof value.address === "string" &&
+    "deadline" in value &&
+    typeof value.deadline === "string" &&
+    "allergens" in value &&
+    (typeof value.allergens === "string" || value.allergens === null) &&
+    "safetyNotes" in value &&
+    (typeof value.safetyNotes === "string" || value.safetyNotes === null)
+  );
+}
+
+function categoryLabel(category: string): string {
+  const labels: Record<string, string> = {
+    BAKERY: "Bakery",
+    COOKED_MEALS: "Cooked meals",
+    DAIRY: "Dairy",
+    FRUITS_VEGETABLES: "Fruit & vegetables",
+    PACKAGED: "Packaged",
+    OTHER: "Other",
+  };
+  return labels[category.toUpperCase()] ?? category.replaceAll("_", " ");
+}
+
+function formatCollectionDeadline(deadline: string): string {
+  const date = new Date(deadline);
+  if (Number.isNaN(date.getTime())) return "Time unavailable";
+  return new Intl.DateTimeFormat("en-MU", {
+    day: "numeric",
+    month: "short",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "Indian/Mauritius",
+    timeZoneName: "short",
+  }).format(date);
+}
+
+function foodListingsSpeechText(
+  intro: string,
+  listings: ChatFoodListing[]
+): string {
+  const listingDescriptions = listings.map((listing) => {
+    const price =
+      listing.listingType === "FREE"
+        ? "free"
+        : `${listing.currency} ${listing.pricePerKg ?? 0} per kilogram`;
+    return [
+      `${listing.name}, ${listing.remainingKg} kilograms left, ${price}.`,
+      `${listing.provider}, ${listing.address}.`,
+      `Collect by ${formatCollectionDeadline(listing.deadline)}.`,
+      listing.allergens ? `Allergens: ${listing.allergens}.` : "",
+      listing.safetyNotes ? `Food safety: ${listing.safetyNotes}.` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  });
+  return [intro, ...listingDescriptions].join("\n");
 }
 
 export function AccessibilityChatbot() {
   const router = useRouter();
   const pathname = usePathname();
-  const { foodItems, impact, session, a11y, updateA11y } = useZwe();
+  const { foodItems, impact, a11y, updateA11y } = useZwe();
 
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
   const [listening, setListening] = useState(false);
   const [speechSupported, setSpeechSupported] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -48,6 +142,7 @@ export function AccessibilityChatbot() {
   ]);
 
   const endRef = useRef<HTMLDivElement | null>(null);
+  const latestFoodMessageRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const recognitionRef = useRef<any>(null);
@@ -76,10 +171,18 @@ export function AccessibilityChatbot() {
 
   useEffect(() => {
     if (open) {
-      endRef.current?.scrollIntoView({ behavior: a11y.reducedMotion ? "auto" : "smooth" });
+      const latestMessage = messages[messages.length - 1];
+      const hasFoodListings = Boolean(latestMessage?.foodListings?.length);
+      const scrollTarget = hasFoodListings
+        ? latestFoodMessageRef.current
+        : endRef.current;
+      scrollTarget?.scrollIntoView({
+        behavior: a11y.reducedMotion ? "auto" : "smooth",
+        block: hasFoodListings ? "start" : "end",
+      });
       setTimeout(() => inputRef.current?.focus(), 60);
     }
-  }, [messages, open, a11y.reducedMotion]);
+  }, [messages, open, a11y.reducedMotion, isLoading]);
 
   const speak = (text: string) => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
@@ -97,13 +200,26 @@ export function AccessibilityChatbot() {
     }
   };
 
-  const pushBotMessage = (text: string, actions?: ChatAction[]) => {
+  const pushBotMessage = (
+    text: string,
+    actions?: ChatAction[],
+    foodListings?: ChatFoodListing[],
+    spokenText?: string,
+    autoSpeak = true
+  ) => {
     setMessages((prev) => [
       ...prev,
-      { id: `${Date.now()}-${Math.random()}`, sender: "bot", text, actions },
+      {
+        id: `${Date.now()}-${Math.random()}`,
+        sender: "bot",
+        text,
+        actions,
+        foodListings,
+        spokenText,
+      },
     ]);
-    if (a11y.autoSpeak) {
-      speak(text);
+    if (autoSpeak && a11y.autoSpeak) {
+      speak(spokenText ?? text);
     }
   };
 
@@ -113,13 +229,13 @@ export function AccessibilityChatbot() {
     );
     let summary = "";
     if (pathname === "/") {
-      summary = `You are on the Zero Waste Exchange Home page. Currently ${impact.kgDiverted} kilograms of food have been diverted, providing ${impact.mealsProvided} meals and avoiding ${impact.co2eAvoided} kilograms of CO2 equivalent. There are ${openListings.length} open surplus listings available right now.`;
+      summary = `You are on the Zero Waste Exchange Home page. Currently ${impact.kgDiverted} kilograms of food have been diverted. Estimated meals: ${impact.mealsProvided ?? "not available"}; estimated kilograms of CO2 equivalent avoided: ${impact.co2eAvoided ?? "not available"}. There are ${openListings.length} open surplus listings available right now.`;
     } else if (pathname === "/marketplace") {
       summary = `You are on the Surplus Food Marketplace. There are ${openListings.length} open listings available to browse or claim. You can filter by category, free or discounted, or use your location to sort by distance.`;
     } else if (pathname === "/impact") {
-      summary = `You are on the Impact Dashboard. Confirmed collections total ${impact.kgDiverted} kilograms diverted, ${impact.mealsProvided} meals provided, and ${impact.co2eAvoided} kilograms of CO2 equivalent avoided across ${impact.collections} pickups.`;
+      summary = `You are on the Impact Dashboard. Confirmed collections total ${impact.kgDiverted} kilograms diverted, estimated meals ${impact.mealsProvided ?? "not available"}, and estimated kilograms of CO2 equivalent avoided ${impact.co2eAvoided ?? "not available"} across ${impact.collections} pickups.`;
     } else if (pathname === "/provider") {
-      summary = `You are on the Provider Hub. Here you can post new surplus food listings, view active claims, and confirm pickups by scanning a QR code or typing the 8-character pickup code.`;
+      summary = `You are on the Provider Hub. Here you can post new surplus food listings, view active claims, and confirm pickups by scanning a QR code or entering the full 64-character pickup code.`;
     } else if (pathname === "/client") {
       summary = `You are on the Client Hub. Here you can view nearby surplus food sorted by distance and open your reserved QR pickup passes.`;
     } else if (pathname === "/admin") {
@@ -127,13 +243,13 @@ export function AccessibilityChatbot() {
     } else {
       summary = `You are on the Login and Registration page. You can sign in with a single tap using a demo Provider, Client, or Admin account, or register a new organization.`;
     }
-    pushBotMessage(summary);
+    pushBotMessage(summary, undefined, undefined, undefined, false);
     speak(summary);
   };
 
-  const handleUserMessage = (raw: string) => {
+  const handleUserMessage = async (raw: string) => {
     const text = raw.trim();
-    if (!text) return;
+    if (!text || isLoading) return;
 
     setMessages((prev) => [
       ...prev,
@@ -187,101 +303,88 @@ export function AccessibilityChatbot() {
       return;
     }
 
-    if (q.includes("read page") || q.includes("read aloud") || q.includes("summarize page")) {
+    if (/\b(read|summari[sz]e)\b.{0,32}\bpage\b|\bread aloud\b/.test(q)) {
       readCurrentPageSummary();
       return;
     }
 
-    // 2. Live food search
-    if (q.includes("free food") || q.includes("available") || q.includes("food") || q.includes("near")) {
-      const open = foodItems.filter(
-        (f) => f.status === "AVAILABLE" && f.qty_left_kg > 0
-      );
-      const filtered = q.includes("free")
-        ? open.filter((f) => f.listing_type === "FREE")
-        : open;
-
-      if (filtered.length === 0) {
-        pushBotMessage(
-          "There are currently no matching open listings. Check the Marketplace or try again soon.",
-          [{ label: "Open Marketplace", onClick: () => router.push("/marketplace") }]
-        );
-        return;
-      }
-
-      const lines = filtered
-        .slice(0, 4)
-        .map(
-          (f) =>
-            `• ${f.food_name} (${f.qty_left_kg} kg left, ${
-              f.listing_type === "FREE" ? "FREE" : `Rs ${f.price_per_kg_rs}/kg`
-            }) at ${f.pickup_address}`
-        )
-        .join("\n");
-
-      pushBotMessage(
-        `I found ${filtered.length} open listing${filtered.length > 1 ? "s" : ""}:\n${lines}`,
-        [
-          { label: "Go to Marketplace", onClick: () => router.push("/marketplace") },
-          ...(session?.role === "CLIENT"
-            ? [{ label: "View Near You", onClick: () => router.push("/client") }]
-            : [{ label: "Sign in to Claim", onClick: () => router.push("/login") }]),
-        ]
-      );
-      return;
-    }
-
-    // 3. Impact stats
-    if (q.includes("impact") || q.includes("stat") || q.includes("co2") || q.includes("meal")) {
-      pushBotMessage(
-        `Live Impact (confirmed pickups only):\n• ${impact.kgDiverted} kg diverted from landfill\n• ${impact.mealsProvided} meals provided\n• ${impact.co2eAvoided} kg CO2e avoided\n• ${impact.collections} confirmed collections`,
-        [{ label: "Open Impact Dashboard", onClick: () => router.push("/impact") }]
-      );
-      return;
-    }
-
-    // 4. How-to / QR / Claim help
-    if (q.includes("claim") || q.includes("qr") || q.includes("how")) {
-      pushBotMessage(
-        "How Zero Waste Exchange works in 4 simple steps:\n1. Browse open food on the Marketplace (no login needed).\n2. Sign in as a verified Client (NGO, shelter, or community kitchen) and claim all or part of the kilograms.\n3. Open your 8-character Pickup Code & QR pass in Client Hub.\n4. Show the QR code (or read out the 8-character code) at pickup. Once confirmed, the impact dashboard updates automatically!",
-        [
-          { label: "Marketplace", onClick: () => router.push("/marketplace") },
-          { label: "Sign In", onClick: () => router.push("/login") },
-        ]
-      );
-      return;
-    }
-
-    // 5. Navigation commands
-    if (q.includes("provider") || q.includes("post") || q.includes("hotel")) {
+    // Explicit navigation requests stay local; informational questions use the server.
+    const explicitNavigation =
+      q.startsWith("open ") || q.startsWith("go to ") || q.startsWith("take me to ");
+    if (explicitNavigation && (q.includes("provider") || q.includes("hotel"))) {
       pushBotMessage("Taking you to the Provider Hub where hotels, restaurants, and bakeries post surplus food and confirm QR pickups.", [
         { label: "Open Provider Hub", onClick: () => router.push("/provider") },
       ]);
       return;
     }
 
-    if (q.includes("admin") || q.includes("verify")) {
+    if (explicitNavigation && (q.includes("admin") || q.includes("verify"))) {
       pushBotMessage("You can verify pending providers and clients in the Admin Portal.", [
         { label: "Open Admin Portal", onClick: () => router.push("/admin") },
       ]);
       return;
     }
 
-    if (q.includes("login") || q.includes("sign in") || q.includes("account")) {
-      pushBotMessage("Opening the Sign In page where you can pick a demo account or register.", [
-        { label: "Go to Login", onClick: () => router.push("/login") },
-      ]);
-      return;
-    }
+    setIsLoading(true);
+    try {
+      const response = await fetch("/api/assistant/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: text }),
+        cache: "no-store",
+      });
+      const result: unknown = await response.json().catch(() => null);
+      if (
+        typeof result !== "object" ||
+        result === null ||
+        !("reply" in result) ||
+        typeof result.reply !== "string"
+      ) {
+        const errorMessage =
+          typeof result === "object" &&
+          result !== null &&
+          "message" in result &&
+          typeof result.message === "string"
+            ? result.message
+            : "The assistant could not respond. Please try again.";
+        throw new Error(errorMessage);
+      }
 
-    // Default helpful response
-    pushBotMessage(
-      "I can help you with:\n• Finding free or discounted food near you\n• Turning on High Contrast, Large Text, or Dyslexia Spacing\n• Reading the current page aloud\n• Explaining how QR pickups and partial claims work\n\nTry tapping one of the quick buttons below or speaking with the microphone button.",
-      [
-        { label: "Read this page aloud", onClick: readCurrentPageSummary },
-        { label: "Browse Marketplace", onClick: () => router.push("/marketplace") },
-      ]
-    );
+      const intent =
+        "intent" in result && typeof result.intent === "string"
+          ? result.intent
+          : "";
+      const actions: ChatAction[] =
+        intent === "food"
+          ? [{ label: "Open Marketplace", onClick: () => router.push("/marketplace") }]
+          : intent === "impact"
+            ? [{ label: "Open Impact Dashboard", onClick: () => router.push("/impact") }]
+            : intent === "registration" || intent === "login-help"
+              ? [{ label: "Login & Registration", onClick: () => router.push("/login") }]
+              : intent === "claim-help"
+                ? [
+                    { label: "Browse Marketplace", onClick: () => router.push("/marketplace") },
+                    { label: "Sign In", onClick: () => router.push("/login") },
+                  ]
+                : [];
+      const foodListings =
+        intent === "food" && "listings" in result && Array.isArray(result.listings)
+          ? result.listings.filter(isChatFoodListing)
+          : undefined;
+      const spokenText =
+        foodListings && foodListings.length > 0
+          ? foodListingsSpeechText(result.reply, foodListings)
+          : undefined;
+      pushBotMessage(result.reply, actions, foodListings, spokenText);
+    } catch (error) {
+      pushBotMessage(
+        error instanceof Error
+          ? error.message
+          : "The assistant could not respond. Please try again."
+      );
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   const toggleVoiceInput = () => {
@@ -308,7 +411,16 @@ export function AccessibilityChatbot() {
 
     rec.onstart = () => setListening(true);
     rec.onend = () => setListening(false);
-    rec.onerror = () => setListening(false);
+    rec.onerror = (event: { error?: string }) => {
+      setListening(false);
+      pushBotMessage(
+        event.error === "not-allowed" || event.error === "service-not-allowed"
+          ? "Microphone access is blocked. Allow microphone access in your browser settings, or type your question."
+          : event.error === "no-speech"
+            ? "No speech was detected. Try again or type your question."
+            : "Voice input failed. Check your microphone or type your question."
+      );
+    };
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     rec.onresult = (event: any) => {
       const transcript = event.results?.[0]?.[0]?.transcript;
@@ -318,7 +430,16 @@ export function AccessibilityChatbot() {
     };
 
     recognitionRef.current = rec;
-    rec.start();
+    try {
+      rec.start();
+    } catch (error) {
+      setListening(false);
+      pushBotMessage(
+        error instanceof Error
+          ? `Voice input could not start: ${error.message}`
+          : "Voice input could not start. Check your microphone or type your question."
+      );
+    }
   };
 
   const cycleTextSize = () => {
@@ -445,14 +566,74 @@ export function AccessibilityChatbot() {
             aria-relevant="additions"
           >
             {messages.map((m) => (
-              <div key={m.id} className={`chat-bubble ${m.sender}`}>
+              <div
+                key={m.id}
+                ref={
+                  m.id === messages[messages.length - 1]?.id && m.foodListings?.length
+                    ? latestFoodMessageRef
+                    : undefined
+                }
+                className={`chat-bubble ${m.sender}${m.foodListings?.length ? " has-food-listings" : ""}`}
+              >
                 <div>{m.text}</div>
+                {m.foodListings && m.foodListings.length > 0 && (
+                  <div className="chat-food-listings" aria-label="Current food listings">
+                    {m.foodListings.map((listing, index) => (
+                      <article
+                        key={`${listing.provider}-${listing.name}-${index}`}
+                        className="chat-food-card"
+                      >
+                        <div className="chat-food-card-header">
+                          <div>
+                            <h3 className="chat-food-name">{listing.name}</h3>
+                            <span className="chat-food-category">
+                              {categoryLabel(listing.category)}
+                            </span>
+                          </div>
+                          <div className="chat-food-badges">
+                            <span className="chat-food-badge chat-food-quantity">
+                              {listing.remainingKg} kg left
+                            </span>
+                            <span
+                              className={`chat-food-badge ${listing.listingType === "FREE" ? "chat-food-free" : "chat-food-paid"}`}
+                            >
+                              {listing.listingType === "FREE"
+                                ? "Free"
+                                : `${listing.currency} ${listing.pricePerKg ?? 0}/kg`}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="chat-food-meta">
+                          <p>{listing.provider}</p>
+                          <p>{listing.address}</p>
+                          <p>
+                            Collect by{" "}
+                            <time dateTime={listing.deadline}>
+                              {formatCollectionDeadline(listing.deadline)}
+                            </time>
+                          </p>
+                        </div>
+                        {(listing.allergens || listing.safetyNotes) && (
+                          <details className="chat-food-safety">
+                            <summary>Allergens & food safety</summary>
+                            {listing.allergens && (
+                              <p>
+                                <strong>Allergens:</strong> {listing.allergens}
+                              </p>
+                            )}
+                            {listing.safetyNotes && <p>{listing.safetyNotes}</p>}
+                          </details>
+                        )}
+                      </article>
+                    ))}
+                  </div>
+                )}
                 {m.sender === "bot" && (
                   <div className="chat-bubble-actions">
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
-                      onClick={() => speak(m.text)}
+                      onClick={() => speak(m.spokenText ?? m.text)}
                       aria-label="Read this message aloud"
                     >
                       <Volume2 size={14} aria-hidden="true" />
@@ -472,6 +653,11 @@ export function AccessibilityChatbot() {
                 )}
               </div>
             ))}
+            {isLoading && (
+              <div className="chat-bubble bot" role="status" aria-live="polite">
+                Thinking...
+              </div>
+            )}
             <div ref={endRef} />
           </div>
 
@@ -481,6 +667,7 @@ export function AccessibilityChatbot() {
               type="button"
               className="quick-chip"
               onClick={() => handleUserMessage("Find free food available")}
+              disabled={isLoading}
             >
               Find free food
             </button>
@@ -488,6 +675,7 @@ export function AccessibilityChatbot() {
               type="button"
               className="quick-chip"
               onClick={() => handleUserMessage("Read this page aloud")}
+              disabled={isLoading}
             >
               Read page
             </button>
@@ -495,6 +683,7 @@ export function AccessibilityChatbot() {
               type="button"
               className="quick-chip"
               onClick={() => handleUserMessage("How do I claim food?")}
+              disabled={isLoading}
             >
               How to claim
             </button>
@@ -502,6 +691,7 @@ export function AccessibilityChatbot() {
               type="button"
               className="quick-chip"
               onClick={() => handleUserMessage("Show impact stats")}
+              disabled={isLoading}
             >
               Impact stats
             </button>
@@ -519,6 +709,7 @@ export function AccessibilityChatbot() {
               type="button"
               className={`mic-btn ${listening ? "listening" : ""}`}
               onClick={toggleVoiceInput}
+              disabled={isLoading}
               aria-label={listening ? "Stop voice input" : "Start voice input"}
               title={listening ? "Listening… tap to stop" : "Speak your question"}
             >
@@ -529,7 +720,10 @@ export function AccessibilityChatbot() {
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder={listening ? "Listening…" : "Ask or say a command…"}
+              placeholder={
+                isLoading ? "Thinking…" : listening ? "Listening…" : "Ask or say a command…"
+              }
+              disabled={isLoading}
               aria-label="Message to accessibility assistant"
             />
             <button
@@ -537,6 +731,7 @@ export function AccessibilityChatbot() {
               className="btn btn-primary"
               style={{ minWidth: 44, padding: "0 12px", borderRadius: 999 }}
               aria-label="Send message"
+              disabled={isLoading}
             >
               <Send size={17} aria-hidden="true" />
             </button>

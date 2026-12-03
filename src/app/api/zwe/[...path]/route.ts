@@ -1,16 +1,15 @@
 import { NextRequest } from "next/server";
+import { getOrdsApiBaseUrl } from "@/lib/ords-server";
 
 /**
  * Server-side proxy to the Oracle ORDS module `zwe/v1`.
  *
  * The browser calls `/api/zwe/<path>` and this forwards to
- * `${ZWE_API_BASE}/<path>`, so there are no CORS issues (ORDS only allows
+ * the shared ORDS base URL, so sign-in and API requests reach the same
+ * database and there are no CORS issues (ORDS only allows
  * GET from localhost) and the Oracle host can change via an env var.
  */
-const API_BASE = (
-  process.env.ZWE_API_BASE ??
-  "https://g2c75d23ce9f169-zwe.adb.uk-london-1.oraclecloudapps.com/ords/zerowasteexchange/zwe/v1"
-).replace(/\/+$/, "");
+const API_BASE = getOrdsApiBaseUrl().replace(/\/+$/, "");
 
 /**
  * ORDS templates defined with a trailing slash (`food/`, `claims/`) answer
@@ -28,6 +27,12 @@ async function forward(req: NextRequest, ctx: { params: Promise<{ path: string[]
   if (!path?.length || path.some((seg) => seg === ".." || seg === "." || seg.includes("/"))) {
     return Response.json({ success: false, message: "Invalid API path" }, { status: 400 });
   }
+  if (path.length === 2 && path[0] === "auth" && path[1] === "login") {
+    return Response.json(
+      { success: false, message: "Use the same-origin sign-in route." },
+      { status: 404 }
+    );
+  }
 
   let target = `${API_BASE}/${path.map(encodeURIComponent).join("/")}`;
   if (path.length === 1 && SLASH_TEMPLATES.has(path[0])) target += "/";
@@ -35,7 +40,11 @@ async function forward(req: NextRequest, ctx: { params: Promise<{ path: string[]
 
   const headers = new Headers({ Accept: "application/json" });
   const auth = req.headers.get("authorization");
-  if (auth) headers.set("Authorization", auth);
+  if (auth) {
+    headers.set("Authorization", auth);
+    const bearerToken = /^Bearer\s+(.+)$/i.exec(auth)?.[1];
+    if (bearerToken) headers.set("X-ZWE-Token", bearerToken);
+  }
   const contentType = req.headers.get("content-type");
   if (contentType) headers.set("Content-Type", contentType);
 

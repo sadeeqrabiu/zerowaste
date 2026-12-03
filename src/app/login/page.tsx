@@ -2,279 +2,179 @@
 
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
-import {
-  UserPlus,
-  Building2,
-  HeartHandshake,
-  ShieldCheck,
-  Mail,
-  KeyRound,
-  Lock,
-} from "lucide-react";
+import { Building2, HeartHandshake, KeyRound, Lock, Mail, UserPlus } from "lucide-react";
 import { useZwe } from "@/context/ZweContext";
+import { LocationPicker } from "@/components/LocationPicker";
 
-type RoleTab = "CLIENT" | "PROVIDER" | "ADMIN";
+type AccountType = "CLIENT" | "PROVIDER";
 
 export default function LoginPage() {
   const router = useRouter();
-  const { loginAsDemo, loginAsAdmin, loginWithPassword, registerAccount, apiStatus, demoMode } =
-    useZwe();
+  const {
+    loginAsDemo,
+    loginWithPassword,
+    registerAccount,
+    apiStatus,
+    demoMode,
+  } = useZwe();
 
-  // Role tab state
-  const [roleTab, setRoleTab] = useState<RoleTab>("CLIENT");
-
-  // Sign-in state
-  const [adminEmail, setAdminEmail] = useState("");
-  const [adminPassword, setAdminPassword] = useState("");
-  const [adminError, setAdminError] = useState("");
+  const [showRegistration, setShowRegistration] = useState(false);
+  const [accountType, setAccountType] = useState<AccountType>("CLIENT");
   const [signInEmail, setSignInEmail] = useState("");
   const [signInPassword, setSignInPassword] = useState("");
   const [signingIn, setSigningIn] = useState(false);
   const [signInError, setSignInError] = useState("");
 
-  // Registration state (Client / Provider)
   const [orgName, setOrgName] = useState("");
   const [subType, setSubType] = useState("NGO");
   const [regEmail, setRegEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [address, setAddress] = useState("");
+  const [latitude, setLatitude] = useState<number | null>(null);
+  const [longitude, setLongitude] = useState<number | null>(null);
   const [regPassword, setRegPassword] = useState("");
   const [registering, setRegistering] = useState(false);
   const [regResult, setRegResult] = useState<{ ok: boolean; message: string } | null>(null);
 
-  const isIndividual = roleTab === "CLIENT" && subType === "INDIVIDUAL";
+  const isIndividual = accountType === "CLIENT" && subType === "INDIVIDUAL";
 
-  const handleAdminSignIn = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAdminError("");
-    if (adminPassword || !demoMode) {
-      setSigningIn(true);
-      const res = await loginWithPassword(adminEmail, adminPassword);
-      setSigningIn(false);
-      if (!res.ok) {
-        setAdminError(res.error || "Admin sign in failed.");
+  const handleSignIn = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setSignInError("");
+    setSigningIn(true);
+    try {
+      if (demoMode && !signInPassword) {
+        const demo = loginAsDemo(signInEmail);
+        if (!demo.ok) {
+          setSignInError(demo.error || "Could not sign in with this email.");
+          return;
+        }
+        router.push(demo.redirect || "/");
         return;
       }
-      setAdminPassword("");
-      router.push(res.redirect || "/admin");
-      return;
-    }
-    const res = loginAsAdmin(adminEmail);
-    if (!res.ok) {
-      setAdminError(res.error || "Admin sign in failed.");
-      return;
-    }
-    router.push("/admin");
-  };
 
-  /** Live: always sign in against Oracle. Offline: no password means a demo account. */
-  const handleVerifiedSignIn = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSignInError("");
-    if (signInPassword || !demoMode) {
-      setSigningIn(true);
-      const res = await loginWithPassword(signInEmail, signInPassword);
-      setSigningIn(false);
-      if (!res.ok) {
-        setSignInError(res.error || "Sign-in failed.");
+      const result = await loginWithPassword(signInEmail, signInPassword);
+      if (!result.ok) {
+        setSignInError(result.error || "Sign-in failed.");
         return;
       }
       setSignInPassword("");
-      router.push(res.redirect || "/");
-      return;
+      router.push(result.redirect || "/");
+    } finally {
+      setSigningIn(false);
     }
-    const res = loginAsDemo(signInEmail);
-    if (!res.ok) {
-      setSignInError(res.error || "Could not sign in with this email.");
-      return;
-    }
-    router.push(roleTab === "PROVIDER" ? "/provider" : "/client");
   };
 
-  const handleRegister = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (roleTab === "ADMIN" || registering) return;
+  const handleRegister = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (registering) return;
     setRegResult(null);
 
     const resolvedName = isIndividual
       ? regEmail.split("@")[0] || "Individual"
       : orgName;
-
     setRegistering(true);
-    const res = await registerAccount({
-      accountType: roleTab,
-      name: resolvedName,
-      subType,
-      email: regEmail,
-      phone,
-      address,
-      password: regPassword,
-    });
-    setRegistering(false);
-    setRegResult(res);
-    if (res.ok) {
-      setOrgName("");
-      setRegEmail("");
-      setPhone("");
-      setAddress("");
-      setRegPassword("");
-      if (res.redirect) router.push(res.redirect);
+    try {
+      const result = await registerAccount({
+        accountType,
+        name: resolvedName,
+        subType,
+        email: regEmail,
+        phone,
+        address,
+        latitude,
+        longitude,
+        password: regPassword,
+      });
+      setRegResult(result);
+      if (result.ok) {
+        setOrgName("");
+        setRegEmail("");
+        setPhone("");
+        setAddress("");
+        setLatitude(null);
+        setLongitude(null);
+        setRegPassword("");
+        if (result.redirect) router.push(result.redirect);
+      }
+    } finally {
+      setRegistering(false);
     }
   };
 
   const statusNote =
-    apiStatus === "live"
-      ? "Connected to the live Oracle database."
-      : apiStatus === "loading"
+    apiStatus === "loading"
       ? "Connecting to the Oracle database…"
-      : "The Oracle database is unreachable, so the app is using local demo accounts. Leave the password empty to use one.";
+      : apiStatus === "offline"
+        ? "Offline demo mode: use a demo account email and leave the password blank."
+        : "";
 
   return (
     <div style={{ maxWidth: 560, margin: "0 auto" }}>
-      <section className="panel rise" aria-labelledby="register-heading">
+      <section className="panel rise" aria-labelledby="login-heading">
         <span className="section-eyebrow">
-          {roleTab === "ADMIN" ? "Administrator access" : "New here?"}
+          {showRegistration ? "Join the exchange" : "Welcome back"}
         </span>
-        <h1 id="register-heading" className="section-title" style={{ marginBottom: 6 }}>
-          {roleTab === "ADMIN" ? (
+        <h1 id="login-heading" className="section-title" style={{ marginBottom: 6 }}>
+          {showRegistration ? (
             <>
-              <ShieldCheck size={22} style={{ verticalAlign: "-3px", marginRight: 8 }} aria-hidden="true" />
-              Admin Sign In
+              <UserPlus size={22} style={{ verticalAlign: "-3px", marginRight: 8 }} aria-hidden="true" />
+              Create an account
             </>
           ) : (
             <>
-              <UserPlus size={22} style={{ verticalAlign: "-3px", marginRight: 8 }} aria-hidden="true" />
-              Register
+              <KeyRound size={22} style={{ verticalAlign: "-3px", marginRight: 8 }} aria-hidden="true" />
+              Sign in
             </>
           )}
         </h1>
         <p className="section-subtitle" style={{ marginBottom: 18 }}>
-          {roleTab === "ADMIN" ? (
-            "Sign in with your administrator email and password to verify accounts."
-          ) : (
-            <>
-              New accounts start as <span className="zwe-chip zwe-chip--pending">Pending</span> and go
-              live once an admin verifies them.
-            </>
-          )}
+          {showRegistration
+            ? "Register as a provider or a community food recipient. Admin access is managed separately."
+            : "Enter your email and password. We’ll identify your provider, client, or administrator account."}
         </p>
 
-        {/* Role switcher: Client / Provider / Admin */}
-        <div className="form-group" style={{ marginBottom: 18 }}>
-          <span className="form-label" id="reg-role-label">
-            Select account role
-          </span>
-          <div
-            className="segmented"
-            role="group"
-            aria-labelledby="reg-role-label"
-            style={{ gridTemplateColumns: "repeat(3, 1fr)" }}
-          >
-            {([
-              { v: "CLIENT", label: "Client", hint: "NGO, shelter, kitchen, individual", icon: HeartHandshake },
-              { v: "PROVIDER", label: "Provider", hint: "Hotel, bakery, supermarket", icon: Building2 },
-              { v: "ADMIN", label: "Admin", hint: "Platform administrator sign in", icon: ShieldCheck },
-            ] as const).map((opt) => {
-              const Icon = opt.icon;
-              return (
-                <button
-                  key={opt.v}
-                  type="button"
-                  aria-pressed={roleTab === opt.v}
-                  title={opt.hint}
-                  onClick={() => {
-                    setRoleTab(opt.v);
-                    setAdminError("");
-                    setRegResult(null);
-                    if (opt.v === "PROVIDER") setSubType("HOTEL");
-                    if (opt.v === "CLIENT") setSubType("NGO");
-                  }}
-                >
-                  <Icon size={17} aria-hidden="true" />
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Admin: Email + optional password sign in */}
-        {roleTab === "ADMIN" ? (
-          <form onSubmit={handleAdminSignIn} className="form-grid">
-            {adminError && (
-              <div className="alert alert-error" role="alert">
-                {adminError}
-              </div>
-            )}
-
-            <div className="form-group">
-              <label htmlFor="admin-email" className="form-label">
-                Email Address *
-              </label>
-              <div className="input-with-icon">
-                <Mail size={18} aria-hidden="true" />
-                <input
-                  id="admin-email"
-                  type="email"
-                  className="form-control"
-                  placeholder="admin@zerowaste.mu"
-                  value={adminEmail}
-                  onChange={(e) => setAdminEmail(e.target.value)}
-                  required
-                />
-              </div>
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="admin-password" className="form-label">
-                Password
-              </label>
-              <div className="input-with-icon">
-                <Lock size={18} aria-hidden="true" />
-                <input
-                  id="admin-password"
-                  type="password"
-                  className="form-control"
-                  placeholder={demoMode ? "Password (optional for demo)" : "Password"}
-                  autoComplete="current-password"
-                  value={adminPassword}
-                  onChange={(e) => setAdminPassword(e.target.value)}
-                  required={!demoMode}
-                />
-              </div>
-            </div>
-
-            <button type="submit" className="btn btn-primary btn-block" disabled={signingIn}>
-              <KeyRound size={17} aria-hidden="true" />
-              {signingIn ? "Signing in…" : "Sign in as Admin"}
-            </button>
-            <p className="form-hint" style={{ margin: 0, fontSize: "0.82rem", color: "var(--zwe-charcoal-500)" }}>
-              {statusNote}
-            </p>
-          </form>
-        ) : (
-          /* Client / Provider: Registration form */
+        {showRegistration ? (
           <form onSubmit={handleRegister} className="form-grid">
-            {regResult && (
+            <div className="form-group">
+              <span className="form-label" id="register-role-label">I am registering as</span>
               <div
-                className={`alert ${regResult.ok ? "alert-success" : "alert-error"}`}
-                role="status"
+                className="segmented"
+                role="group"
+                aria-labelledby="register-role-label"
+                style={{ gridTemplateColumns: "repeat(2, 1fr)" }}
               >
-                {regResult.message}
+                {([
+                  { value: "CLIENT", label: "Community recipient", icon: HeartHandshake },
+                  { value: "PROVIDER", label: "Food provider", icon: Building2 },
+                ] as const).map(({ value, label, icon: Icon }) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={accountType === value}
+                    onClick={() => {
+                      setAccountType(value);
+                      setSubType(value === "PROVIDER" ? "HOTEL" : "NGO");
+                    }}
+                  >
+                    <Icon size={17} aria-hidden="true" />
+                    {label}
+                  </button>
+                ))}
               </div>
-            )}
+            </div>
 
             <div className="form-group">
               <label htmlFor="reg-subtype" className="form-label">
-                Organisation Type
+                {accountType === "PROVIDER" ? "Business type" : "Organisation type"}
               </label>
               <select
                 id="reg-subtype"
                 className="form-control"
                 value={subType}
-                onChange={(e) => setSubType(e.target.value)}
+                onChange={(event) => setSubType(event.target.value)}
               >
-                {roleTab === "PROVIDER" ? (
+                {accountType === "PROVIDER" ? (
                   <>
                     <option value="HOTEL">Hotel</option>
                     <option value="RESTAURANT">Restaurant</option>
@@ -288,7 +188,7 @@ export default function LoginPage() {
                     <option value="NGO">NGO</option>
                     <option value="CHARITY">Charity</option>
                     <option value="SHELTER">Shelter</option>
-                    <option value="COMMUNITY_KITCHEN">Community Kitchen</option>
+                    <option value="COMMUNITY_KITCHEN">Community kitchen</option>
                     <option value="INDIVIDUAL">Individual</option>
                   </>
                 )}
@@ -298,150 +198,136 @@ export default function LoginPage() {
             {!isIndividual && (
               <div className="form-group">
                 <label htmlFor="reg-name" className="form-label">
-                  Organisation / Business Name *
+                  Organisation / business name *
                 </label>
                 <input
                   id="reg-name"
-                  type="text"
                   className="form-control"
-                  placeholder="e.g. Quatre Bornes Food Bank"
                   value={orgName}
-                  onChange={(e) => setOrgName(e.target.value)}
+                  onChange={(event) => setOrgName(event.target.value)}
                   required
                 />
               </div>
             )}
 
             <div className="form-group">
-              <label htmlFor="reg-email" className="form-label">
-                Email Address *
-              </label>
+              <label htmlFor="reg-email" className="form-label">Email address *</label>
               <input
                 id="reg-email"
                 type="email"
                 className="form-control"
-                placeholder="contact@organisation.mu"
+                autoComplete="email"
                 value={regEmail}
-                onChange={(e) => setRegEmail(e.target.value)}
+                onChange={(event) => setRegEmail(event.target.value)}
                 required
               />
             </div>
-
             <div className="form-group">
-              <label htmlFor="reg-phone" className="form-label">
-                Phone Number
-              </label>
+              <label htmlFor="reg-phone" className="form-label">Phone number</label>
               <input
                 id="reg-phone"
                 type="tel"
                 className="form-control"
-                placeholder="+230 5xxx xxxx"
+                autoComplete="tel"
                 value={phone}
-                onChange={(e) => setPhone(e.target.value)}
+                onChange={(event) => setPhone(event.target.value)}
               />
             </div>
-
+            <LocationPicker
+              label="Organisation location"
+              address={address}
+              latitude={latitude}
+              longitude={longitude}
+              onAddressChange={setAddress}
+              onLocationChange={(nextLatitude, nextLongitude) => {
+                setLatitude(nextLatitude);
+                setLongitude(nextLongitude);
+              }}
+              required
+            />
             <div className="form-group">
-              <label htmlFor="reg-address" className="form-label">
-                Address / Area in Mauritius
-              </label>
-              <input
-                id="reg-address"
-                type="text"
-                className="form-control"
-                placeholder="e.g. Rose Hill, Mauritius"
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-              />
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="reg-password" className="form-label">
-                Password *
-              </label>
+              <label htmlFor="reg-password" className="form-label">Password *</label>
               <input
                 id="reg-password"
                 type="password"
                 className="form-control"
-                placeholder="At least 8 characters"
                 autoComplete="new-password"
                 minLength={8}
                 value={regPassword}
-                onChange={(e) => setRegPassword(e.target.value)}
+                onChange={(event) => setRegPassword(event.target.value)}
                 required={!demoMode}
               />
             </div>
 
+            {regResult && (
+              <div className={`alert ${regResult.ok ? "alert-success" : "alert-error"}`} role="status">
+                {regResult.message}
+              </div>
+            )}
             <button type="submit" className="btn btn-primary btn-block" disabled={registering}>
               {registering ? "Submitting…" : "Submit for verification"}
             </button>
+            <p className="form-hint" style={{ margin: 0 }}>
+              New accounts remain pending until an administrator verifies them.
+            </p>
           </form>
-        )}
-
-        {roleTab !== "ADMIN" && (
-          <>
-            <div className="divider-text">already verified? sign in</div>
-
-            {signInError && (
-              <div className="alert alert-error" role="alert" style={{ marginBottom: 12 }}>
-                {signInError}
-              </div>
-            )}
-
-            <form
-              onSubmit={handleVerifiedSignIn}
-              style={{ display: "flex", flexWrap: "wrap", gap: 8 }}
-            >
-              <label htmlFor="verified-email" className="sr-only">
-                Verified account email
-              </label>
-              <div className="input-with-icon" style={{ flex: "1 1 200px" }}>
+        ) : (
+          <form onSubmit={handleSignIn} className="form-grid">
+            {signInError && <div className="alert alert-error" role="alert">{signInError}</div>}
+            <div className="form-group">
+              <label htmlFor="signin-email" className="form-label">Email address *</label>
+              <div className="input-with-icon">
                 <Mail size={18} aria-hidden="true" />
                 <input
-                  id="verified-email"
+                  id="signin-email"
                   type="email"
                   className="form-control"
-                  placeholder={
-                    demoMode && roleTab === "PROVIDER"
-                      ? "hotel@demo.example"
-                      : "your-verified-email@example.com"
-                  }
+                  autoComplete="username"
+                  placeholder="you@example.com"
                   value={signInEmail}
-                  onChange={(e) => setSignInEmail(e.target.value)}
+                  onChange={(event) => setSignInEmail(event.target.value)}
                   required
                 />
               </div>
-              <label htmlFor="verified-password" className="sr-only">
-                Account password
-              </label>
-              <div className="input-with-icon" style={{ flex: "1 1 160px" }}>
+            </div>
+            <div className="form-group">
+              <label htmlFor="signin-password" className="form-label">Password</label>
+              <div className="input-with-icon">
                 <Lock size={18} aria-hidden="true" />
                 <input
-                  id="verified-password"
+                  id="signin-password"
                   type="password"
                   className="form-control"
-                  placeholder={demoMode ? "Password (optional for demo)" : "Password"}
                   autoComplete="current-password"
+                  placeholder={demoMode ? "Leave blank for offline demo accounts" : "Your password"}
                   value={signInPassword}
-                  onChange={(e) => setSignInPassword(e.target.value)}
+                  onChange={(event) => setSignInPassword(event.target.value)}
                   required={!demoMode}
                 />
               </div>
-              <button
-                type="submit"
-                className="btn btn-secondary"
-                style={{ minHeight: 46 }}
-                disabled={signingIn}
-              >
-                <KeyRound size={17} aria-hidden="true" />
-                {signingIn ? "Signing in…" : "Sign in"}
-              </button>
-            </form>
-            <p style={{ margin: "10px 0 0", fontSize: "0.82rem", color: "var(--zwe-charcoal-500)" }}>
-              {statusNote}
-            </p>
-          </>
+            </div>
+            <button type="submit" className="btn btn-primary btn-block" disabled={signingIn}>
+              <KeyRound size={17} aria-hidden="true" />
+              {signingIn ? "Signing in…" : "Sign in"}
+            </button>
+            {statusNote && <p className="form-hint" style={{ margin: 0 }}>{statusNote}</p>}
+          </form>
         )}
+
+        <div className="divider-text">
+          {showRegistration ? "already have an account?" : "new to Zero Waste Exchange?"}
+        </div>
+        <button
+          type="button"
+          className="btn btn-secondary btn-block"
+          onClick={() => {
+            setShowRegistration((shown) => !shown);
+            setSignInError("");
+            setRegResult(null);
+          }}
+        >
+          {showRegistration ? "Return to sign in" : "Register as a provider or client"}
+        </button>
       </section>
     </div>
   );

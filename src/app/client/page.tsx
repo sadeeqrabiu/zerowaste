@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { MapPin, QrCode, BellRing } from "lucide-react";
+import { MapPin, QrCode, BellRing, LocateFixed } from "lucide-react";
 import { useZwe } from "@/context/ZweContext";
 import { FoodItem } from "@/types/zwe";
 import { formatMauritiusTime, zweDistanceKm } from "@/lib/geo";
@@ -11,9 +11,34 @@ import { ClaimModal } from "@/components/ClaimModal";
 import { QrCodeBox } from "@/components/QrCodeBox";
 
 export default function ClientPage() {
-  const { session, loginAsDemo, demoMode, foodItems, claims, getProviderById, getFoodById } = useZwe();
+  const {
+    session,
+    loginAsDemo,
+    demoMode,
+    foodItems,
+    claims,
+    claimsLoading,
+    claimsError,
+    refreshMyClaims,
+    getProviderById,
+    getFoodById,
+  } = useZwe();
   const [tab, setTab] = useState<"claims" | "nearby">("claims");
   const [selectedFood, setSelectedFood] = useState<FoodItem | null>(null);
+  const [userCoords, setUserCoords] = useState<{ lat: number; lon: number } | null>(
+    session?.latitude != null && session.longitude != null
+      ? { lat: session.latitude, lon: session.longitude }
+      : null
+  );
+  const [locationError, setLocationError] = useState("");
+
+  useEffect(() => {
+    setUserCoords(
+      session?.latitude != null && session.longitude != null
+        ? { lat: session.latitude, lon: session.longitude }
+        : null
+    );
+  }, [session?.email, session?.latitude, session?.longitude]);
 
   const myClaims = useMemo(() => {
     if (!session?.client_id) return [];
@@ -21,19 +46,47 @@ export default function ClientPage() {
   }, [claims, session]);
 
   const nearbyListings = useMemo(() => {
-    const lat = session?.latitude ?? -20.1609;
-    const lon = session?.longitude ?? 57.5012;
+    const now = Date.now();
     return foodItems
-      .filter((f) => f.status === "AVAILABLE" && f.qty_left_kg > 0)
+      .filter(
+        (f) =>
+          f.status === "AVAILABLE" &&
+          f.qty_left_kg > 0 &&
+          new Date(f.pickup_deadline).getTime() > now
+      )
       .map((item) => {
         const provider = getProviderById(item.provider_id);
-        const distanceKm = provider
-          ? zweDistanceKm(lat, lon, provider.latitude, provider.longitude)
-          : 0;
+        const latitude = item.latitude ?? provider?.latitude ?? null;
+        const longitude = item.longitude ?? provider?.longitude ?? null;
+        const distanceKm =
+          userCoords && latitude !== null && longitude !== null
+            ? zweDistanceKm(userCoords.lat, userCoords.lon, latitude, longitude)
+            : null;
         return { item, provider, distanceKm };
       })
-      .sort((a, b) => a.distanceKm - b.distanceKm);
-  }, [foodItems, session, getProviderById]);
+      .sort((a, b) => (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity));
+  }, [foodItems, userCoords, getProviderById]);
+
+  const handleUseLocation = () => {
+    setLocationError("");
+    if (!navigator.geolocation) {
+      setLocationError("This browser does not support device location.");
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        setUserCoords({ lat: position.coords.latitude, lon: position.coords.longitude });
+      },
+      (error) => {
+        setLocationError(
+          error.code === error.PERMISSION_DENIED
+            ? "Location access is blocked. Allow it in your browser settings to sort by distance."
+            : "Your device location could not be determined. Try again or browse by pickup deadline."
+        );
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+    );
+  };
 
   if (!session || session.role !== "CLIENT") {
     return (
@@ -47,18 +100,18 @@ export default function ClientPage() {
             <button
               type="button"
               className="btn btn-primary"
-              onClick={() => loginAsDemo("kitchen@demo.example")}
+              onClick={() => loginAsDemo("lantern.table@example.invalid")}
             >
-              Demo Login: Demo Community Kitchen (Pamplemousses)
+              Demo Login: Lantern Table Community Kitchen (Port Louis)
             </button>
           )}
           {demoMode && (
             <button
               type="button"
               className="btn btn-secondary"
-              onClick={() => loginAsDemo("shelter@demo.example")}
+              onClick={() => loginAsDemo("northstar.shelter@example.invalid")}
             >
-              Demo Login: Demo Shelter (Port Louis)
+              Demo Login: Northstar Family Shelter (Curepipe)
             </button>
           )}
           <Link href="/login" className="btn btn-secondary">
@@ -79,11 +132,22 @@ export default function ClientPage() {
             View nearby surplus alerts sorted by distance and manage your QR pickup passes.
           </p>
         </div>
-        <Link href="/marketplace" className="btn btn-lime btn-lg">
-          Browse marketplace
-        </Link>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+          <button type="button" className="btn btn-secondary" onClick={handleUseLocation}>
+            <LocateFixed size={17} aria-hidden="true" />
+            {userCoords ? "Update my location" : "Use my location"}
+          </button>
+          <Link href="/marketplace" className="btn btn-lime btn-lg">
+            Browse marketplace
+          </Link>
+        </div>
       </header>
 
+      {locationError && (
+        <div className="alert alert-error" role="status" style={{ marginBottom: 14 }}>
+          {locationError}
+        </div>
+      )}
       <div className="tabs" role="tablist" aria-label="Client sections">
         <button
           type="button"
@@ -110,16 +174,39 @@ export default function ClientPage() {
       {/* TAB 1: My Claims & QR Passes (Page 22) */}
       {tab === "claims" && (
         <div className="section">
-          {myClaims.length === 0 ? (
-            <div className="panel" style={{ textAlign: "center", padding: 32 }}>
-              <p style={{ margin: "0 0 12px" }}>You have not claimed any surplus food yet.</p>
+          {claimsError && (
+            <div className="alert alert-error" role="status" style={{ marginBottom: 14 }}>
+              <span>{claimsError}</span>
               <button
                 type="button"
-                className="btn btn-primary"
-                onClick={() => setTab("nearby")}
+                className="btn btn-secondary btn-sm"
+                onClick={() => void refreshMyClaims()}
+                disabled={claimsLoading}
               >
-                Browse Near You Listings
+                {claimsLoading ? "Refreshing…" : "Retry"}
               </button>
+            </div>
+          )}
+          {claimsLoading && myClaims.length === 0 ? (
+            <div className="panel" role="status" style={{ textAlign: "center", padding: 32 }}>
+              Loading your saved claims…
+            </div>
+          ) : myClaims.length === 0 ? (
+            <div className="panel" style={{ textAlign: "center", padding: 32 }}>
+              <p style={{ margin: "0 0 12px" }}>
+                {claimsError
+                  ? "Your saved claims could not be confirmed."
+                  : "You have not claimed any surplus food yet."}
+              </p>
+              {!claimsError && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => setTab("nearby")}
+                >
+                  Browse Near You Listings
+                </button>
+              )}
             </div>
           ) : (
             <div className="card-grid">
@@ -162,7 +249,7 @@ export default function ClientPage() {
                       <QrCodeBox code={claim.pickup_code} size={185} />
                     ) : (
                       <div className="alert alert-success">
-                        Collected on {formatMauritiusTime(claim.collected_at || claim.claimed_at)}
+                        Collected on {formatMauritiusTime(claim.collected_at || claim.claimed_at)} (MUT)
                         {claim.pickup_code && (
                           <>
                             {" "}(Code: <code>{claim.pickup_code}</code>)

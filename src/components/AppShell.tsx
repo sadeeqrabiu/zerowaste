@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -12,10 +12,10 @@ import {
   LogOut,
   Home,
   PackagePlus,
-  MapPin,
 } from "lucide-react";
 import { useZwe } from "@/context/ZweContext";
 import { AccessibilityChatbot } from "@/components/AccessibilityChatbot";
+import { AccountProfileDialog } from "@/components/AccountProfileDialog";
 
 const ROLE_LABEL: Record<string, string> = {
   PROVIDER: "Provider",
@@ -49,6 +49,7 @@ function Brand({ subtitle = true }: { subtitle?: boolean }) {
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { session, logout, apiStatus, refreshLiveData } = useZwe();
+  const [accountDialogOpen, setAccountDialogOpen] = useState(false);
 
   const roleLink =
     session?.role === "PROVIDER"
@@ -76,6 +77,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   ];
 
   const isActive = (href: string) => pathname === href;
+  const isHomePage = pathname === "/";
 
   return (
     <div className="app-shell">
@@ -103,19 +105,46 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="header-actions">
             {session ? (
               <>
-                <Link
-                  href={roleLink.href}
-                  className="user-pill"
-                  title={`Signed in as ${session.name} (${session.role})`}
-                >
-                  <span className="user-avatar" aria-hidden="true">
-                    {initials(session.name)}
-                  </span>
-                  <span className="user-pill-text">
-                    <small>{ROLE_LABEL[session.role] ?? session.role}</small>
-                    <span className="user-pill-name">{session.name}</span>
-                  </span>
-                </Link>
+                {session.role === "PROVIDER" || session.role === "CLIENT" ? (
+                  <button
+                    type="button"
+                    onClick={() => setAccountDialogOpen(true)}
+                    className="user-pill"
+                    title="Edit your account"
+                    aria-label={`Edit ${ROLE_LABEL[session.role]} account for ${session.name}`}
+                    aria-haspopup="dialog"
+                  >
+                    <span className="user-avatar" aria-hidden="true">
+                      {session.profile_image_url ? (
+                        <img src={session.profile_image_url} alt="" className="user-avatar-image" />
+                      ) : (
+                        initials(session.name)
+                      )}
+                    </span>
+                    <span className="user-pill-text">
+                      <small>{ROLE_LABEL[session.role] ?? session.role}</small>
+                      <span className="user-pill-name">{session.name}</span>
+                    </span>
+                  </button>
+                ) : (
+                  <Link
+                    href={roleLink.href}
+                    className="user-pill"
+                    title={`Signed in as ${session.name} (${session.role})`}
+                  >
+                    <span className="user-avatar" aria-hidden="true">
+                      {session.profile_image_url ? (
+                        <img src={session.profile_image_url} alt="" className="user-avatar-image" />
+                      ) : (
+                        initials(session.name)
+                      )}
+                    </span>
+                    <span className="user-pill-text">
+                      <small>{ROLE_LABEL[session.role] ?? session.role}</small>
+                      <span className="user-pill-name">{session.name}</span>
+                    </span>
+                  </Link>
+                )}
                 <button
                   type="button"
                   onClick={logout}
@@ -176,28 +205,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <ul>
                 <li><Link href="/marketplace">Surplus marketplace</Link></li>
                 <li><Link href="/impact">Impact dashboard</Link></li>
-                <li><Link href="/login">Sign in or switch role</Link></li>
               </ul>
             </nav>
 
-            <div className="footer-col">
-              <h3>Built for</h3>
+            <nav className="footer-col" aria-label="Get involved">
+              <h3>Get involved</h3>
               <ul>
-                <li>Island Innovation Challenge</li>
-                <li>Middlesex University Mauritius</li>
-                <li style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <MapPin size={14} aria-hidden="true" /> Port Louis · Grand Baie · Curepipe
-                </li>
+                <li><Link href="/provider">Provider Hub</Link></li>
+                <li><Link href="/client">Client Hub</Link></li>
               </ul>
-            </div>
+            </nav>
+
           </div>
 
           <div className="footer-bottom">
             <span>© {new Date().getFullYear()} Zero Waste Exchange</span>
-            <span>Impact counts only QR-confirmed pickups.</span>
+            {!isHomePage && <span>Impact counts only QR-confirmed pickups.</span>}
           </div>
         </div>
       </footer>
+
+      <AccountProfileDialog
+        open={accountDialogOpen}
+        onClose={() => setAccountDialogOpen(false)}
+      />
 
       <nav className="mobile-bottom-nav" aria-label="Mobile navigation">
         {mobileTabs.map((tab) => {

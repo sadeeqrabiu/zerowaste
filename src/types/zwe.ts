@@ -41,8 +41,9 @@ export interface Provider {
   email: string;
   phone?: string;
   address: string;
-  latitude: number;
-  longitude: number;
+  profile_image_url?: string;
+  latitude: number | null;
+  longitude: number | null;
   verification_status: VerificationStatus;
   created_at: string;
 }
@@ -55,8 +56,9 @@ export interface Client {
   email: string;
   phone?: string;
   address: string;
-  latitude: number;
-  longitude: number;
+  profile_image_url?: string;
+  latitude: number | null;
+  longitude: number | null;
   verification_status: VerificationStatus;
   created_at: string;
 }
@@ -75,6 +77,8 @@ export interface FoodItem {
   allergens?: string;
   best_before?: string;
   pickup_address: string;
+  latitude?: number | null;
+  longitude?: number | null;
   pickup_deadline: string; // ISO string (Mauritius UTC+4)
   image_url?: string;
   status: FoodStatus;
@@ -92,6 +96,7 @@ export interface Claim {
   collected_at?: string;
   /** Snapshot fields returned by the Oracle API (`receiver/me/claims`). */
   food_name?: string;
+  client_name?: string;
   provider_name?: string;
   pickup_address?: string;
   pickup_deadline?: string;
@@ -103,10 +108,14 @@ export interface SessionUser {
   role: UserRole;
   email: string;
   name: string;
+  contact_name?: string;
+  phone?: string;
+  address?: string;
   provider_id?: number;
   client_id?: number;
-  latitude?: number;
-  longitude?: number;
+  latitude?: number | null;
+  longitude?: number | null;
+  profile_image_url?: string;
   /** "api" sessions came from Oracle `auth/login`; "demo" ones are local. */
   source?: "api" | "demo";
   /** Bearer token issued by `ZWE_ISSUE_TOKEN`, sent on authenticated calls. */

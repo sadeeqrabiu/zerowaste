@@ -1,0 +1,309 @@
+-- Adds aggregate insight endpoints for the public Impact dashboard.
+-- Run as the ORDS-enabled schema owner after the v6 showcase patch.
+-- All claims and impact estimates are derived from Oracle records and configured factors.
+
+SET DEFINE OFF
+WHENEVER SQLERROR EXIT SQL.SQLCODE ROLLBACK
+
+BEGIN
+  ORDS.DEFINE_TEMPLATE(
+    p_module_name => 'zwe',
+    p_pattern => 'insights/summary',
+    p_comments => 'Aggregate recovery, response, reliability, and impact metrics'
+  );
+  ORDS.DEFINE_TEMPLATE(
+    p_module_name => 'zwe',
+    p_pattern => 'insights/categories',
+    p_comments => 'Recovery performance by food category'
+  );
+  ORDS.DEFINE_TEMPLATE(
+    p_module_name => 'zwe',
+    p_pattern => 'insights/localities',
+    p_comments => 'Observed supply and claim activity by pickup locality'
+  );
+  ORDS.DEFINE_TEMPLATE(
+    p_module_name => 'zwe',
+    p_pattern => 'insights/at-risk',
+    p_comments => 'Open listings ranked by estimated unclaimed quantity'
+  );
+  ORDS.DEFINE_TEMPLATE(
+    p_module_name => 'zwe',
+    p_pattern => 'insights/factors',
+    p_comments => 'Impact factors and citations used for confirmed pickups'
+  );
+
+  ORDS.DEFINE_HANDLER(
+    p_module_name => 'zwe',
+    p_pattern => 'insights/summary',
+    p_method => 'GET',
+    p_source_type => ORDS.source_type_collection_item,
+    p_source => q'~
+      WITH LISTED AS (
+        SELECT NVL(SUM(TOTAL_QUANTITY_KG),0) LISTED_KG
+          FROM ZWE_FOOD_ITEMS
+      ),
+      COLLECTED AS (
+        SELECT NVL(SUM(CASE WHEN CLAIM_STATUS='COLLECTED'
+                            THEN QUANTITY_CLAIMED_KG ELSE 0 END),0) COLLECTED_KG,
+               COUNT(CASE WHEN CLAIM_STATUS='COLLECTED' THEN 1 END) COLLECTED_COUNT,
+               COUNT(CASE WHEN CLAIM_STATUS='EXPIRED' THEN 1 END) EXPIRED_COUNT
+          FROM ZWE_CLAIMS
+      ),
+      FIRST_CLAIM AS (
+        SELECT FOOD_ID,MIN(CLAIMED_AT) FIRST_CLAIMED_AT
+          FROM ZWE_CLAIMS
+         GROUP BY FOOD_ID
+      ),
+      RESPONSE AS (
+        SELECT PERCENTILE_CONT(0.5) WITHIN GROUP (
+                 ORDER BY (CAST(C.FIRST_CLAIMED_AT AS DATE)-CAST(F.CREATED_AT AS DATE))*1440
+               ) MEDIAN_RESPONSE_MINUTES
+          FROM ZWE_FOOD_ITEMS F
+          JOIN FIRST_CLAIM C ON C.FOOD_ID=F.FOOD_ID
+      ),
+      FACTOR_COVERAGE AS (
+        SELECT COUNT(DISTINCT C.CLAIM_ID)-
+               COUNT(DISTINCT CASE WHEN I.FACTOR_ID IS NOT NULL
+                                    AND I.MEALS_PER_KG IS NOT NULL
+                                    AND I.CO2E_KG_PER_KG IS NOT NULL
+                                   THEN C.CLAIM_ID END) FACTOR_MISSING_COLLECTIONS,
+               COUNT(DISTINCT CASE WHEN I.FACTOR_ID IS NOT NULL
+                                    AND I.MEALS_PER_KG IS NOT NULL
+                                    AND I.CO2E_KG_PER_KG IS NOT NULL
+                                   THEN C.CLAIM_ID END) FACTOR_COVERED_COLLECTIONS
+          FROM ZWE_CLAIMS C
+          JOIN ZWE_FOOD_ITEMS F ON F.FOOD_ID=C.FOOD_ID
+          LEFT JOIN ZWE_IMPACT_FACTORS I
+            ON I.FOOD_CATEGORY=F.FOOD_CATEGORY
+           AND I.IS_ACTIVE='Y'
+           AND TRUNC(CAST(C.COLLECTED_AT AS DATE))>=I.EFFECTIVE_FROM
+           AND (I.EFFECTIVE_TO IS NULL
+                OR TRUNC(CAST(C.COLLECTED_AT AS DATE))<=I.EFFECTIVE_TO)
+         WHERE C.CLAIM_STATUS='COLLECTED'
+      )
+      SELECT L.LISTED_KG,
+             C.COLLECTED_KG,
+             CASE WHEN L.LISTED_KG>0
+                  THEN ROUND(C.COLLECTED_KG/L.LISTED_KG*100,1) END RECOVERY_RATE_PCT,
+             R.MEDIAN_RESPONSE_MINUTES,
+             CASE WHEN C.COLLECTED_COUNT+C.EXPIRED_COUNT>0
+                  THEN ROUND(C.COLLECTED_COUNT/(C.COLLECTED_COUNT+C.EXPIRED_COUNT)*100,1)
+             END PICKUP_RELIABILITY_PCT,
+             I.ESTIMATED_MEALS,
+             I.CO2E_AVOIDED_KG,
+             FC.FACTOR_COVERED_COLLECTIONS,
+             FC.FACTOR_MISSING_COLLECTIONS
+        FROM LISTED L
+        CROSS JOIN COLLECTED C
+        CROSS JOIN RESPONSE R
+        CROSS JOIN ZWE_IMPACT_TOTALS_V I
+        CROSS JOIN FACTOR_COVERAGE FC
+    ~'
+  );
+
+  ORDS.DEFINE_HANDLER(
+    p_module_name => 'zwe',
+    p_pattern => 'insights/categories',
+    p_method => 'GET',
+    p_source_type => ORDS.source_type_collection_feed,
+    p_source => q'~
+      WITH FIRST_CLAIM AS (
+        SELECT FOOD_ID,MIN(CLAIMED_AT) FIRST_CLAIMED_AT
+          FROM ZWE_CLAIMS
+         GROUP BY FOOD_ID
+      ),
+      CLAIM_METRICS AS (
+        SELECT FOOD_ID,
+               SUM(CASE WHEN CLAIM_STATUS='COLLECTED'
+                        THEN QUANTITY_CLAIMED_KG ELSE 0 END) COLLECTED_KG,
+               COUNT(CASE WHEN CLAIM_STATUS='COLLECTED' THEN 1 END) COLLECTED_COUNT,
+               COUNT(CASE WHEN CLAIM_STATUS='EXPIRED' THEN 1 END) EXPIRED_COUNT
+          FROM ZWE_CLAIMS
+         GROUP BY FOOD_ID
+      ),
+      CATEGORY_BASE AS (
+        SELECT F.FOOD_ID,F.FOOD_CATEGORY,F.TOTAL_QUANTITY_KG,
+               NVL(C.COLLECTED_KG,0) COLLECTED_KG,
+               NVL(C.COLLECTED_COUNT,0) COLLECTED_COUNT,
+               NVL(C.EXPIRED_COUNT,0) EXPIRED_COUNT,
+               FC.FIRST_CLAIMED_AT,
+               F.CREATED_AT
+          FROM ZWE_FOOD_ITEMS F
+          LEFT JOIN CLAIM_METRICS C ON C.FOOD_ID=F.FOOD_ID
+          LEFT JOIN FIRST_CLAIM FC ON FC.FOOD_ID=F.FOOD_ID
+      ),
+      PERFORMANCE AS (
+        SELECT FOOD_CATEGORY,
+               COUNT(*) LISTING_COUNT,
+               SUM(TOTAL_QUANTITY_KG) LISTED_KG,
+               SUM(COLLECTED_KG) COLLECTED_KG,
+               SUM(COLLECTED_COUNT) COLLECTED_COUNT,
+               SUM(EXPIRED_COUNT) EXPIRED_COUNT,
+               PERCENTILE_CONT(0.5) WITHIN GROUP (
+                 ORDER BY CASE WHEN FIRST_CLAIMED_AT IS NOT NULL
+                   THEN (CAST(FIRST_CLAIMED_AT AS DATE)-CAST(CREATED_AT AS DATE))*1440 END
+               ) MEDIAN_RESPONSE_MINUTES
+          FROM CATEGORY_BASE
+         GROUP BY FOOD_CATEGORY
+      )
+      SELECT P.FOOD_CATEGORY,P.LISTING_COUNT,P.LISTED_KG,P.COLLECTED_KG,
+             CASE WHEN P.LISTED_KG>0
+                  THEN ROUND(P.COLLECTED_KG/P.LISTED_KG*100,1) END RECOVERY_RATE_PCT,
+             P.MEDIAN_RESPONSE_MINUTES,
+             CASE WHEN P.COLLECTED_COUNT+P.EXPIRED_COUNT>0
+                  THEN ROUND(P.COLLECTED_COUNT/(P.COLLECTED_COUNT+P.EXPIRED_COUNT)*100,1)
+             END PICKUP_RELIABILITY_PCT,
+             I.ESTIMATED_MEALS,I.CO2E_AVOIDED_KG
+        FROM PERFORMANCE P
+        LEFT JOIN ZWE_IMPACT_V I ON I.FOOD_CATEGORY=P.FOOD_CATEGORY
+       ORDER BY P.COLLECTED_KG DESC
+    ~'
+  );
+
+  ORDS.DEFINE_HANDLER(
+    p_module_name => 'zwe',
+    p_pattern => 'insights/localities',
+    p_method => 'GET',
+    p_source_type => ORDS.source_type_collection_feed,
+    p_source => q'~
+      WITH FOOD_ACTIVITY AS (
+        SELECT F.FOOD_ID,F.FOOD_CATEGORY,
+               NVL(TRIM(REGEXP_SUBSTR(F.COLLECTION_ADDRESS,'^[^,]+')),'Unknown locality')
+                 PICKUP_LOCALITY,
+               F.TOTAL_QUANTITY_KG,
+               SUM(CASE WHEN C.CLAIM_STATUS IN ('RESERVED','COLLECTED')
+                        THEN C.QUANTITY_CLAIMED_KG ELSE 0 END) OBSERVED_CLAIM_KG
+          FROM ZWE_FOOD_ITEMS F
+          LEFT JOIN ZWE_CLAIMS C ON C.FOOD_ID=F.FOOD_ID
+         WHERE F.CREATED_AT>=ZWE_NOW-NUMTODSINTERVAL(90,'DAY')
+           AND F.LISTING_STATUS<>'CANCELLED'
+         GROUP BY F.FOOD_ID,F.FOOD_CATEGORY,F.COLLECTION_ADDRESS,F.TOTAL_QUANTITY_KG
+      )
+      SELECT PICKUP_LOCALITY,FOOD_CATEGORY,COUNT(*) LISTING_COUNT,
+             ROUND(SUM(TOTAL_QUANTITY_KG),1) OFFERED_KG,
+             ROUND(SUM(OBSERVED_CLAIM_KG),1) OBSERVED_CLAIM_KG,
+             ROUND(GREATEST(SUM(TOTAL_QUANTITY_KG)-SUM(OBSERVED_CLAIM_KG),0),1)
+               UNCLAIMED_OR_PENDING_KG,
+             CASE WHEN SUM(TOTAL_QUANTITY_KG)>0
+                  THEN ROUND(SUM(OBSERVED_CLAIM_KG)/SUM(TOTAL_QUANTITY_KG)*100,1)
+             END OBSERVED_CLAIM_RATE_PCT
+        FROM FOOD_ACTIVITY
+       GROUP BY PICKUP_LOCALITY,FOOD_CATEGORY
+       ORDER BY OFFERED_KG DESC
+    ~'
+  );
+
+  ORDS.DEFINE_HANDLER(
+    p_module_name => 'zwe',
+    p_pattern => 'insights/at-risk',
+    p_method => 'GET',
+    p_source_type => ORDS.source_type_collection_feed,
+    p_source => q'~
+      WITH FIRST_CLAIM AS (
+        SELECT FOOD_ID,MIN(CLAIMED_AT) FIRST_CLAIMED_AT
+          FROM ZWE_CLAIMS
+         GROUP BY FOOD_ID
+      ),
+      CLOSED_LISTINGS AS (
+        SELECT F.FOOD_ID,F.FOOD_CATEGORY,F.TOTAL_QUANTITY_KG,F.CREATED_AT,
+               NVL(SUM(CASE WHEN C.CLAIM_STATUS='COLLECTED'
+                            THEN C.QUANTITY_CLAIMED_KG ELSE 0 END),0) COLLECTED_KG,
+               FC.FIRST_CLAIMED_AT
+          FROM ZWE_FOOD_ITEMS F
+          LEFT JOIN ZWE_CLAIMS C ON C.FOOD_ID=F.FOOD_ID
+          LEFT JOIN FIRST_CLAIM FC ON FC.FOOD_ID=F.FOOD_ID
+         WHERE F.LISTING_STATUS<>'CANCELLED'
+           AND (F.LISTING_STATUS IN ('FULLY_CLAIMED','EXPIRED')
+                OR F.COLLECTION_DEADLINE<=ZWE_NOW)
+         GROUP BY F.FOOD_ID,F.FOOD_CATEGORY,F.TOTAL_QUANTITY_KG,F.CREATED_AT,
+                  FC.FIRST_CLAIMED_AT
+      ),
+      CATEGORY_HISTORY AS (
+        SELECT FOOD_CATEGORY,COUNT(*) CLOSED_LISTING_COUNT,
+               SUM(TOTAL_QUANTITY_KG) OFFERED_KG,SUM(COLLECTED_KG) COLLECTED_KG,
+               PERCENTILE_CONT(0.5) WITHIN GROUP (
+                 ORDER BY CASE WHEN FIRST_CLAIMED_AT IS NOT NULL
+                   THEN (CAST(FIRST_CLAIMED_AT AS DATE)-CAST(CREATED_AT AS DATE))*1440 END
+               ) MEDIAN_RESPONSE_MINUTES
+          FROM CLOSED_LISTINGS
+         GROUP BY FOOD_CATEGORY
+      ),
+      NETWORK_HISTORY AS (
+        SELECT COUNT(*) CLOSED_LISTING_COUNT,
+               NVL(SUM(TOTAL_QUANTITY_KG),0) OFFERED_KG,
+               NVL(SUM(COLLECTED_KG),0) COLLECTED_KG,
+               PERCENTILE_CONT(0.5) WITHIN GROUP (
+                 ORDER BY CASE WHEN FIRST_CLAIMED_AT IS NOT NULL
+                   THEN (CAST(FIRST_CLAIMED_AT AS DATE)-CAST(CREATED_AT AS DATE))*1440 END
+               ) MEDIAN_RESPONSE_MINUTES
+          FROM CLOSED_LISTINGS
+      ),
+      CANDIDATES AS (
+        SELECT F.FOOD_ID,F.FOOD_NAME,F.FOOD_CATEGORY,F.REMAINING_QUANTITY_KG,
+               F.COLLECTION_ADDRESS,F.COLLECTION_DEADLINE,P.BUSINESS_NAME PROVIDER_NAME,
+               (CAST(F.COLLECTION_DEADLINE AS DATE)-CAST(ZWE_NOW AS DATE))*24 HOURS_LEFT,
+               CASE WHEN NVL(CH.CLOSED_LISTING_COUNT,0)>=3
+                    THEN CH.CLOSED_LISTING_COUNT ELSE NH.CLOSED_LISTING_COUNT END
+                 HISTORY_LISTING_COUNT,
+               CASE WHEN NVL(CH.CLOSED_LISTING_COUNT,0)>=3 THEN 'CATEGORY'
+                    ELSE 'NETWORK' END HISTORY_SCOPE,
+               CASE WHEN NVL(CH.CLOSED_LISTING_COUNT,0)>=3
+                    THEN CH.COLLECTED_KG/NULLIF(CH.OFFERED_KG,0)
+                    ELSE NH.COLLECTED_KG/NULLIF(NH.OFFERED_KG,0) END RECOVERY_RATIO,
+               CASE WHEN NVL(CH.CLOSED_LISTING_COUNT,0)>=3
+                    THEN CH.MEDIAN_RESPONSE_MINUTES
+                    ELSE NH.MEDIAN_RESPONSE_MINUTES END MEDIAN_RESPONSE_MINUTES
+          FROM ZWE_FOOD_ITEMS F
+          JOIN ZWE_PROVIDERS P ON P.PROVIDER_ID=F.PROVIDER_ID
+          LEFT JOIN CATEGORY_HISTORY CH ON CH.FOOD_CATEGORY=F.FOOD_CATEGORY
+          CROSS JOIN NETWORK_HISTORY NH
+         WHERE F.LISTING_STATUS IN ('AVAILABLE','PARTIALLY_CLAIMED')
+           AND F.REMAINING_QUANTITY_KG>0
+           AND F.COLLECTION_DEADLINE>ZWE_NOW
+           AND P.VERIFICATION_STATUS='VERIFIED'
+           AND P.ACCOUNT_STATUS='ACTIVE'
+      )
+      SELECT FOOD_ID,FOOD_NAME,FOOD_CATEGORY,PROVIDER_NAME,COLLECTION_ADDRESS,
+             REMAINING_QUANTITY_KG,HOURS_LEFT,COLLECTION_DEADLINE,
+             HISTORY_SCOPE,HISTORY_LISTING_COUNT,MEDIAN_RESPONSE_MINUTES,
+             CASE
+               WHEN HISTORY_LISTING_COUNT>=3
+                AND MEDIAN_RESPONSE_MINUTES IS NOT NULL
+                AND RECOVERY_RATIO IS NOT NULL
+               THEN ROUND(
+                 REMAINING_QUANTITY_KG
+                 * (1-LEAST(1,GREATEST(0,RECOVERY_RATIO)))
+                 * LEAST(1,MEDIAN_RESPONSE_MINUTES/
+                   GREATEST(HOURS_LEFT*60,30)),
+                 1
+               )
+             END ESTIMATED_UNCLAIMED_KG
+        FROM CANDIDATES
+       ORDER BY ESTIMATED_UNCLAIMED_KG DESC NULLS LAST,HOURS_LEFT ASC
+       FETCH FIRST 10 ROWS ONLY
+    ~'
+  );
+
+  ORDS.DEFINE_HANDLER(
+    p_module_name => 'zwe',
+    p_pattern => 'insights/factors',
+    p_method => 'GET',
+    p_source_type => ORDS.source_type_collection_feed,
+    p_source => q'~
+      SELECT DISTINCT F.FOOD_CATEGORY,I.MEALS_PER_KG,I.CO2E_KG_PER_KG,
+             I.SOURCE_NAME,I.SOURCE_URL,I.SOURCE_PUBLICATION_YEAR
+        FROM ZWE_CLAIMS C
+        JOIN ZWE_FOOD_ITEMS F ON F.FOOD_ID=C.FOOD_ID
+        JOIN ZWE_IMPACT_FACTORS I
+          ON I.FOOD_CATEGORY=F.FOOD_CATEGORY
+         AND I.IS_ACTIVE='Y'
+         AND TRUNC(CAST(C.COLLECTED_AT AS DATE))>=I.EFFECTIVE_FROM
+         AND (I.EFFECTIVE_TO IS NULL
+              OR TRUNC(CAST(C.COLLECTED_AT AS DATE))<=I.EFFECTIVE_TO)
+       WHERE C.CLAIM_STATUS='COLLECTED'
+       ORDER BY F.FOOD_CATEGORY,I.SOURCE_NAME
+    ~'
+  );
+END;
+/
+COMMIT;

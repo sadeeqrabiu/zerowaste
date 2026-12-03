@@ -2,63 +2,91 @@
 
 **Don't Waste Food. Redistribute It. Make Every Meal Count.**
 
-A web app that connects businesses with surplus food to the organisations
-that can use it, so good food gets eaten instead of thrown away.
+Zero Waste Exchange connects businesses with surplus food to verified
+community organizations in Mauritius. Providers list food, clients reserve
+quantities and collect them using a pickup code or QR pass, and the Impact
+Dashboard reports confirmed collections.
 
-Built for the Middlesex University **Island Innovation Challenge** hackathon.
+## Website
 
-## The Problem
+- **Home** (`/`): project introduction, featured food and impact summary.
+- **Marketplace** (`/marketplace`): public listings, filters, search and
+  optional distance sorting.
+- **Impact** (`/impact`): collected-food totals and clearly labeled estimates.
+- **Login** (`/login`): provider/client registration and sign-in; admin sign-in.
+- **Provider Hub** (`/provider`): listings, reservations and pickup confirmation.
+- **Client Hub** (`/client`): claims, QR pickup passes and nearby alerts.
+- **Admin Portal** (`/admin`): account review and management, transactions and
+  platform statistics.
+- **Accessibility Assistant**: local accessibility controls and guidance,
+  live public food/impact answers, and OCI Generative AI Agent Runtime replies.
 
-Hotels, restaurants, bakeries and supermarkets often end up with edible food
-they can't sell. Meanwhile, NGOs, shelters and community kitchens struggle to
-source enough food. ZeroWaste Exchange links the two.
+## Technology
 
-## How It Works
+- **Frontend:** Next.js 15, React 19 and TypeScript.
+- **Database and business logic:** Oracle Autonomous Database, PL/SQL and ORDS.
+- **Oracle tooling:** APEX SQL Workshop for database scripts; APEX_JSON in
+  ORDS handlers. The website itself is not an APEX App Builder application.
+- **AI assistant:** OCI Generative AI Agent Runtime through the server-side OCI
+  SDK.
+- **Deployment target:** Vercel for the Next.js app and Node.js API routes.
 
-1. **Donors** (hotels, restaurants, bakeries, supermarkets) post surplus food.
-2. **Receivers** (NGOs, shelters, community kitchens) browse and claim it.
-3. **Pickup** is confirmed with a QR code.
-4. An **impact dashboard** tracks confirmed pickups only: kg of food saved,
-   meals provided and CO2e avoided.
+See [`docs/project.md`](./docs/project.md) for the Oracle/OCI project overview and
+[`docs/documentation.md`](./docs/documentation.md) for full architecture,
+workflows, database patch history, deployment and debugging guidance.
 
-## Features
+## Run locally
 
-- **Public Marketplace & Home**: Browse open listings without logging in, filter by category and Free/Discounted, and sort by distance using **Use my location**.
-- **Role-Based Demo Portals**:
-  - **Provider Hub** (`/provider`): Post new surplus food listings, view active claims, and confirm pickups by 8-character code or QR scan.
-  - **Client Hub** (`/client`): Distance-sorted **Near You** alerts, partial-claim modal, and scannable **QR pickup passes**.
-  - **Admin Portal** (`/admin`): Platform overview and account verification (`VERIFIED` / `REJECTED`).
-- **Live Impact Dashboard** (`/impact`): Counters (kg diverted, meals provided, CO2e avoided, confirmed collections), monthly and category charts, Mauritius hubs, and methodology footer.
-- **Responsive & iOS/Android Adaptable**: Mobile bottom navigation bar, safe-area inset support, touch-friendly controls, and PWA manifest.
-- **Accessibility Chatbot**: Floating **Assist** button (`Alt + A`) with voice input, read-aloud (Text-to-Speech), High Contrast mode, Large Text (`118%` / `134%`), Dyslexia spacing, and Reduced Motion.
+Use Node.js 18 or newer.
 
-## Tech Stack
+```bash
+if [ ! -f .env.local ]; then cp .env.example .env.local; fi
+npm ci
+npm run dev
+```
 
-- **Frontend**: React, Next.js, CSS
-- **Backend**: Oracle APEX, Oracle Autonomous Database, Oracle Cloud Infrastructure (OCI)
+Open <http://localhost:3000>. For OCI Agent answers locally, configure an OCI
+`DEFAULT` profile in `~/.oci/config`, or use the server-only OCI credential
+environment variables documented in `.env.example`.
 
-## Team
+Run a production build with:
 
-- Backend, database and OCI: Tooshar, Aman
-- Frontend and UX: Shaha, Eiliyah
+```bash
+npm run build
+npm start
+```
 
-## How to Run the Frontend Locally
+## Deploy to Vercel
 
-1. Make sure **Node.js** (v18+) is installed.
-2. Clone this repository and open a terminal inside it.
-3. Run:
-   ```bash
-   npm install
-   npm run dev
-   ```
-4. Open **http://localhost:3000** in your browser.
+1. Import this GitHub repository into Vercel and use the **Next.js** preset.
+2. Set the values from `.env.example` in Project Settings → Environment
+   Variables. Never upload `.env` or `.env.local` to GitHub.
+3. Configure OCI signing credentials only as server-side environment
+   variables. Do not use a `NEXT_PUBLIC_` prefix.
+4. Deploy, then check the public pages, `/api/zwe/food`, sign-in and the
+   accessibility assistant.
 
-## Demo Accounts (1-click on `/login`)
+Vercel hosting the frontend does not install ORDS handlers or apply SQL
+patches. The configured Oracle endpoints and OCI Agent permissions must be
+available separately.
 
-- **Providers**: `hotel@demo.example`, `bakery@demo.example`
-- **Clients**: `kitchen@demo.example`, `shelter@demo.example`
-- **Admin**: `admin@zerowaste.mu`
+## Database scripts
 
-## Status
+SQL Workshop patches are organized in [`database/patches/`](./database/patches/).
+Do not run every patch in filename order; follow the prerequisites and
+superseding-version notes in the full documentation. The local demo seeds and
+demo credential reference are under `database/seeds/` and are intentionally
+Git-ignored. Fictional offline presentation fixtures remain in the app source
+so the demo experience is unchanged; they contain no real account credentials.
 
-Hackathon project, pitch day 4 December 2026.
+The original base schema is outside this repository and contains a hardcoded
+demo-only token-signing secret. It is not included or suitable for production
+use; a reviewed, sanitized schema release is needed for a clean database
+bootstrap from GitHub.
+
+## Security and project status
+
+This is a hackathon prototype. Its current demo authentication, browser
+session storage and data-seeding workflow are not production-ready. Do not use
+real account credentials or production data until the security limitations in
+the full documentation are addressed.

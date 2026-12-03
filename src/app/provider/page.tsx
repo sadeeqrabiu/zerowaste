@@ -17,6 +17,8 @@ import { FoodCategory, FoodItem, ListingType, QuantityUnit } from "@/types/zwe";
 import { CATEGORY_LABELS, formatMauritiusTime } from "@/lib/geo";
 import { FoodCard } from "@/components/FoodCard";
 import { QrScanner } from "@/components/QrScanner";
+import { LocationPicker } from "@/components/LocationPicker";
+import { prepareProfilePhoto, PreparedProfilePhoto } from "@/lib/profile-photo";
 
 export default function ProviderPage() {
   const {
@@ -25,6 +27,11 @@ export default function ProviderPage() {
     demoMode,
     foodItems,
     claims,
+    providerListings,
+    providerClaims,
+    providerDashboardLoading,
+    providerDashboardError,
+    refreshMyProviderDashboard,
     createListing,
     updateListing,
     cancelListing,
@@ -45,8 +52,13 @@ export default function ProviderPage() {
   const [priceRs, setPriceRs] = useState("0");
   const [allergens, setAllergens] = useState("");
   const [pickupAddress, setPickupAddress] = useState("");
+  const [pickupLatitude, setPickupLatitude] = useState<number | null>(null);
+  const [pickupLongitude, setPickupLongitude] = useState<number | null>(null);
+  const [pickupLocationEdited, setPickupLocationEdited] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   const [deadlineHours, setDeadlineHours] = useState("4");
   const [imageUrl, setImageUrl] = useState<string>("");
+  const [foodPhoto, setFoodPhoto] = useState<PreparedProfilePhoto | null>(null);
   const [formMsg, setFormMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   // Scan / Confirm pickup state
@@ -63,10 +75,15 @@ export default function ProviderPage() {
   const [editPrice, setEditPrice] = useState("0");
   const [editAllergens, setEditAllergens] = useState("");
   const [editAddress, setEditAddress] = useState("");
+  const [editLatitude, setEditLatitude] = useState<number | null>(null);
+  const [editLongitude, setEditLongitude] = useState<number | null>(null);
   const [editImageUrl, setEditImageUrl] = useState("");
+  const [editPhoto, setEditPhoto] = useState<PreparedProfilePhoto | null>(null);
   const [editError, setEditError] = useState("");
 
   const openEditModal = (item: FoodItem) => {
+    if (editPhoto) URL.revokeObjectURL(editPhoto.previewUrl);
+    setEditPhoto(null);
     setEditingItem(item);
     setEditName(item.food_name);
     setEditDesc(item.description);
@@ -76,27 +93,40 @@ export default function ProviderPage() {
     setEditPrice(String(item.price_per_kg_rs));
     setEditAllergens(item.allergens || "");
     setEditAddress(item.pickup_address);
+    setEditLatitude(item.latitude ?? null);
+    setEditLongitude(item.longitude ?? null);
     setEditImageUrl(item.image_url || "");
     setEditError("");
   };
 
-  const handleEditPhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const handleEditPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const input = e.currentTarget;
+    const file = input.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        setEditImageUrl(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
+    try {
+      const prepared = await prepareProfilePhoto(file);
+      if (editPhoto) URL.revokeObjectURL(editPhoto.previewUrl);
+      setEditPhoto(prepared);
+      setEditImageUrl(prepared.previewUrl);
+      setEditError("");
+    } catch (error) {
+      setEditError(error instanceof Error ? error.message : "Could not prepare this photo.");
+    } finally {
+      input.value = "";
+    }
   };
 
-  const handleSaveEdit = (e: React.FormEvent) => {
+  const closeEditModal = () => {
+    if (editPhoto) URL.revokeObjectURL(editPhoto.previewUrl);
+    setEditPhoto(null);
+    setEditingItem(null);
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingItem) return;
     setEditError("");
-    const res = updateListing(editingItem.food_id, {
+    const res = await updateListing(editingItem.food_id, {
       food_name: editName.trim(),
       description: editDesc.trim(),
       category: editCat,
@@ -105,27 +135,33 @@ export default function ProviderPage() {
       price_per_kg_rs: editType === "FREE" ? 0 : parseFloat(editPrice),
       allergens: editAllergens.trim() || "None specified",
       pickup_address: editAddress.trim(),
-      image_url: editImageUrl || undefined,
+      latitude: editLatitude,
+      longitude: editLongitude,
+      image_url: editPhoto ? undefined : editImageUrl,
+      image_base64: editPhoto?.base64,
     });
     if (!res.ok) {
       setEditError(res.error || "Could not update listing.");
       return;
     }
     setFormMsg({ type: "success", text: `Updated listing "${editName.trim()}".` });
-    setEditingItem(null);
+    closeEditModal();
   };
 
   const provider = session?.provider_id ? getProviderById(session.provider_id) : undefined;
+  const isLiveProvider = session?.source === "api";
 
   const myListings = useMemo(() => {
     if (!session?.provider_id) return [];
-    return foodItems.filter((f) => f.provider_id === session.provider_id);
-  }, [foodItems, session]);
+    const source = isLiveProvider ? providerListings : foodItems;
+    return source.filter((f) => f.provider_id === session.provider_id);
+  }, [foodItems, isLiveProvider, providerListings, session]);
 
   const myClaims = useMemo(() => {
     const myFoodIds = new Set(myListings.map((f) => f.food_id));
-    return claims.filter((c) => myFoodIds.has(c.food_id));
-  }, [claims, myListings]);
+    const source = isLiveProvider ? providerClaims : claims;
+    return source.filter((c) => myFoodIds.has(c.food_id));
+  }, [claims, isLiveProvider, myListings, providerClaims]);
 
   const waitingClaims = myClaims.filter((c) => c.status === "RESERVED");
   const collectedKg =
@@ -140,25 +176,25 @@ export default function ProviderPage() {
       <div className="panel" style={{ maxWidth: 560, margin: "24px auto" }}>
         <h1 className="section-title">Provider Portal (Hotels, Restaurants, Bakeries)</h1>
         <p className="section-subtitle" style={{ marginBottom: 16 }}>
-          This area requires a verified <strong>PROVIDER</strong> account (IS_PROVIDER).
+          Sign in with an approved provider account to access the Provider Hub.
         </p>
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           {demoMode && (
             <button
               type="button"
               className="btn btn-primary"
-              onClick={() => loginAsDemo("hotel@demo.example")}
+              onClick={() => loginAsDemo("ember.orchard@example.invalid")}
             >
-              Demo Login: Demo Beach Hotel (Grand Baie)
+              Demo Login: Ember &amp; Orchard Kitchen (Moka)
             </button>
           )}
           {demoMode && (
             <button
               type="button"
               className="btn btn-secondary"
-              onClick={() => loginAsDemo("bakery@demo.example")}
+              onClick={() => loginAsDemo("tideglass.bakehouse@example.invalid")}
             >
-              Demo Login: Demo Bakery (Curepipe)
+              Demo Login: Tideglass Bakehouse (Curepipe)
             </button>
           )}
           <Link href="/login" className="btn btn-secondary">
@@ -169,54 +205,80 @@ export default function ProviderPage() {
     );
   }
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        setImageUrl(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
+    try {
+      const prepared = await prepareProfilePhoto(file);
+      setFoodPhoto((previous) => {
+        if (previous) URL.revokeObjectURL(previous.previewUrl);
+        return prepared;
+      });
+      setImageUrl(prepared.previewUrl);
+    } catch (error) {
+      setFormMsg({
+        type: "error",
+        text: error instanceof Error ? error.message : "Could not prepare this photo.",
+      });
+    }
   };
 
-  const handleCreateListing = (e: React.FormEvent) => {
+  const handleCreateListing = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormMsg(null);
+    if (publishing) return;
 
     const deadline = new Date(
       Date.now() + Math.max(1, Number(deadlineHours)) * 3600 * 1000
     ).toISOString();
 
-    const res = createListing({
-      food_name: foodName,
-      description: description || "Fresh surplus food ready for collection.",
-      category,
-      qty_total_kg: parseFloat(qtyKg),
-      unit,
-      listing_type: listingType,
-      price_per_kg_rs: listingType === "FREE" ? 0 : parseFloat(priceRs),
-      allergens,
-      pickup_address: pickupAddress || provider?.address || "Mauritius",
-      pickup_deadline: deadline,
-      image_url: imageUrl || undefined,
-    });
+    setPublishing(true);
+    try {
+      const res = await createListing({
+        food_name: foodName,
+        description: description || "Fresh surplus food ready for collection.",
+        category,
+        qty_total_kg: parseFloat(qtyKg),
+        unit,
+        listing_type: listingType,
+        price_per_kg_rs: listingType === "FREE" ? 0 : parseFloat(priceRs),
+        allergens,
+        pickup_address: pickupAddress.trim() || provider?.address || "Mauritius",
+        latitude: pickupLocationEdited ? pickupLatitude : provider?.latitude ?? null,
+        longitude: pickupLocationEdited ? pickupLongitude : provider?.longitude ?? null,
+        pickup_deadline: deadline,
+        image_url: foodPhoto
+          ? demoMode
+            ? `data:image/jpeg;base64,${foodPhoto.base64}`
+            : undefined
+          : imageUrl || undefined,
+        image_base64: demoMode ? undefined : foodPhoto?.base64,
+      });
 
-    if (!res.ok) {
-      setFormMsg({ type: "error", text: res.error || "Failed to publish listing." });
-      return;
+      if (!res.ok) {
+        setFormMsg({ type: "error", text: res.error || "Failed to publish listing." });
+        return;
+      }
+
+      setFormMsg({
+        type: "success",
+        text: `Listing "${foodName.trim()}" is now available on the public marketplace.`,
+      });
+      setFoodName("");
+      setDescription("");
+      setAllergens("");
+      setPickupAddress("");
+      setPickupLatitude(null);
+      setPickupLongitude(null);
+      setPickupLocationEdited(false);
+      setImageUrl("");
+      if (foodPhoto) URL.revokeObjectURL(foodPhoto.previewUrl);
+      setFoodPhoto(null);
+      setTab("listings");
+    } finally {
+      setPublishing(false);
     }
-
-    setFormMsg({
-      type: "success",
-      text: `Listing "${res.food?.food_name}" is now live on the public marketplace and visible to nearby clients!`,
-    });
-    setFoodName("");
-    setDescription("");
-    setAllergens("");
-    setImageUrl("");
-    setTab("listings");
   };
 
   const verifyCode = async (code: string) => {
@@ -240,6 +302,22 @@ export default function ProviderPage() {
     verifyCode(pickupCode);
   };
 
+  const openPickupScanner = () => {
+    if (tab !== "scan") {
+      setPickupCode("");
+      setScanMsg(null);
+    }
+    setTab("scan");
+  };
+
+  const handlePickupQrScan = (code: string) => {
+    setPickupCode(code);
+    setScanMsg({
+      type: "success",
+      text: "QR code scanned. Review the pickup code, then confirm the pickup.",
+    });
+  };
+
   return (
     <>
       <header className="page-hero page-hero--dark rise">
@@ -260,6 +338,19 @@ export default function ProviderPage() {
         </button>
       </header>
 
+      {isLiveProvider && providerDashboardError && (
+        <div className="alert alert-error" role="alert" style={{ marginBottom: 16 }}>
+          <span>{providerDashboardError}</span>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => void refreshMyProviderDashboard()}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Own Totals */}
       <div
         className="stats-grid"
@@ -269,16 +360,32 @@ export default function ProviderPage() {
         }}
       >
         <div className="zwe-stat">
-          <span className="zwe-stat-value">{myListings.length}</span>
+          <span className="zwe-stat-value">
+            {isLiveProvider && providerDashboardLoading
+              ? "…"
+              : isLiveProvider && providerDashboardError
+                ? "—"
+                : myListings.length}
+          </span>
           <span className="zwe-stat-label">Total listings</span>
         </div>
         <div className="zwe-stat">
-          <span className="zwe-stat-value">{waitingClaims.length}</span>
+          <span className="zwe-stat-value">
+            {isLiveProvider && providerDashboardLoading
+              ? "…"
+              : isLiveProvider && providerDashboardError
+                ? "—"
+                : waitingClaims.length}
+          </span>
           <span className="zwe-stat-label">Waiting for pickup</span>
         </div>
         <div className="zwe-stat">
           <span className="zwe-stat-value">
-            {myClaims.filter((c) => c.status === "COLLECTED").length}
+            {isLiveProvider && providerDashboardLoading
+              ? "…"
+              : isLiveProvider && providerDashboardError
+                ? "—"
+                : myClaims.filter((c) => c.status === "COLLECTED").length}
           </span>
           <span className="zwe-stat-label">Completed pickups</span>
         </div>
@@ -320,7 +427,7 @@ export default function ProviderPage() {
           role="tab"
           aria-selected={tab === "scan"}
           className={`tab-btn ${tab === "scan" ? "active" : ""}`}
-          onClick={() => setTab("scan")}
+          onClick={openPickupScanner}
         >
           <QrCode size={17} aria-hidden="true" />
           Scan / Confirm Pickup
@@ -330,6 +437,9 @@ export default function ProviderPage() {
       {/* TAB 1: My Listings & Waiting Claims */}
       {tab === "listings" && (
         <div className="section">
+          {isLiveProvider && providerDashboardLoading && (
+            <p className="panel" role="status">Loading your Oracle listings and claims…</p>
+          )}
           {waitingClaims.length > 0 && (
             <div className="panel" style={{ marginBottom: 20 }}>
               <h2 className="section-title" style={{ fontSize: "1.05rem", marginBottom: 12 }}>
@@ -355,23 +465,20 @@ export default function ProviderPage() {
                           <td>
                             <strong>{food?.food_name}</strong>
                           </td>
-                          <td>{client?.org_name || "Verified Client"}</td>
+                          <td>{c.client_name || client?.org_name || "Verified Client"}</td>
                           <td>
                             {c.qty_kg} {food?.unit === "item" ? "items" : "kg"}
                           </td>
                           <td>
-                            <code>{c.pickup_code}</code>
+                            <code style={{ overflowWrap: "anywhere" }}>{c.pickup_code}</code>
                           </td>
                           <td>
                             <button
                               type="button"
                               className="btn btn-primary btn-sm"
-                              onClick={() => {
-                                setPickupCode(c.pickup_code);
-                                setTab("scan");
-                              }}
+                              onClick={openPickupScanner}
                             >
-                              Verify &amp; Confirm
+                              Open scanner
                             </button>
                           </td>
                         </tr>
@@ -415,8 +522,8 @@ export default function ProviderPage() {
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"
-                          onClick={() => {
-                            const res = cancelListing(item.food_id);
+                          onClick={async () => {
+                            const res = await cancelListing(item.food_id);
                             setFormMsg(
                               res.ok
                                 ? { type: "success", text: `"${item.food_name}" was cancelled.` }
@@ -434,6 +541,9 @@ export default function ProviderPage() {
               />
             ))}
           </div>
+          {!providerDashboardLoading && !providerDashboardError && myListings.length === 0 && (
+            <p className="panel">No listings have been recorded for this provider account yet.</p>
+          )}
         </div>
       )}
 
@@ -563,19 +673,18 @@ export default function ProviderPage() {
               </select>
             </div>
 
-            <div className="form-group">
-              <label htmlFor="f-addr" className="form-label">
-                Pickup Address *
-              </label>
-              <input
-                id="f-addr"
-                type="text"
-                className="form-control"
-                placeholder={provider?.address || "Service gate / collection point"}
-                value={pickupAddress}
-                onChange={(e) => setPickupAddress(e.target.value)}
-              />
-            </div>
+            <LocationPicker
+              address={pickupAddress || provider?.address || ""}
+              latitude={pickupLatitude ?? provider?.latitude ?? null}
+              longitude={pickupLongitude ?? provider?.longitude ?? null}
+              onAddressChange={setPickupAddress}
+              onLocationChange={(latitude, longitude) => {
+                setPickupLocationEdited(true);
+                setPickupLatitude(latitude);
+                setPickupLongitude(longitude);
+              }}
+              required
+            />
 
             <div className="form-group">
               <label htmlFor="f-allergens" className="form-label">
@@ -611,10 +720,10 @@ export default function ProviderPage() {
               <input
                 id="f-photo"
                 type="file"
-                accept="image/*"
+                accept="image/jpeg,image/png,image/webp"
                 capture="environment"
                 className="form-control"
-                onChange={handlePhotoUpload}
+                onChange={(event) => void handlePhotoUpload(event)}
               />
               {imageUrl && (
                 <img
@@ -628,12 +737,17 @@ export default function ProviderPage() {
                   }}
                 />
               )}
+              {foodPhoto && (
+                <p className="form-hint">
+                  {foodPhoto.fileName} · optimized and will be stored in Oracle.
+                </p>
+              )}
             </div>
           </div>
 
           <div style={{ marginTop: 18, display: "flex", gap: 10 }}>
-            <button type="submit" className="btn btn-primary">
-              Publish to Marketplace &amp; Alert Nearby Clients
+            <button type="submit" className="btn btn-primary" disabled={publishing}>
+              {publishing ? "Publishing…" : "Publish listing"}
             </button>
           </div>
         </form>
@@ -647,8 +761,8 @@ export default function ProviderPage() {
               Confirm Pickup by Code or QR
             </h2>
             <p className="section-subtitle" style={{ marginBottom: 16 }}>
-              Enter the client&apos;s 8-character pickup code or use the quick-scan helper.
-              Only your own listings can be confirmed.
+              Scan a client&apos;s QR code or enter their pickup code. Review the code before
+              confirming; only your own listings can be confirmed.
             </p>
 
             {scanMsg && (
@@ -669,19 +783,23 @@ export default function ProviderPage() {
             >
               <div className="form-group">
                 <label htmlFor="pickup-code-input" className="form-label">
-                  8-Character Pickup Code
+                  Pickup Code
                 </label>
                 <input
                   id="pickup-code-input"
                   type="text"
                   className="form-control"
+                  autoComplete="off"
+                  autoCapitalize="characters"
+                  spellCheck={false}
                   style={{
                     fontFamily: "var(--font-mono)",
                     fontSize: "1.2rem",
-                    letterSpacing: "0.14em",
+                    letterSpacing: "0.05em",
                     textTransform: "uppercase",
                   }}
-                  placeholder="e.g. ZWE84K2M"
+                  maxLength={64}
+                  placeholder="Scan or enter pickup code"
                   value={pickupCode}
                   onChange={(e) => setPickupCode(e.target.value.toUpperCase())}
                   required
@@ -701,20 +819,17 @@ export default function ProviderPage() {
             </h2>
             <p className="section-subtitle" style={{ marginBottom: 14 }}>
               Point your phone or laptop camera at the client&apos;s QR code (or upload a QR
-              screenshot). Scanning automatically confirms the pickup.
+              screenshot). Scanning fills the code field; review it and confirm the pickup manually.
             </p>
 
             <QrScanner
-              onScan={(code) => {
-                setPickupCode(code);
-                verifyCode(code);
-              }}
+              onScan={handlePickupQrScan}
             />
 
             {waitingClaims.length > 0 && (
               <div style={{ marginTop: 18, paddingTop: 14, borderTop: "1px solid var(--zwe-charcoal-100)" }}>
                 <div style={{ fontSize: "0.82rem", fontWeight: 700, color: "var(--zwe-charcoal-500)", marginBottom: 8 }}>
-                  QUICK DEMO FALLBACK (TAP TO FILL CODE)
+                  QUICK FILL (TAP TO USE CODE)
                 </div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                   {waitingClaims.map((c) => {
@@ -725,7 +840,10 @@ export default function ProviderPage() {
                         type="button"
                         className="btn btn-secondary btn-sm"
                         style={{ justifyContent: "space-between" }}
-                        onClick={() => setPickupCode(c.pickup_code)}
+                        onClick={() => {
+                          setScanMsg(null);
+                          setPickupCode(c.pickup_code);
+                        }}
                       >
                         <span>
                           Fill: <strong>{c.pickup_code}</strong> ({c.qty_kg} kg)
@@ -751,7 +869,7 @@ export default function ProviderPage() {
           aria-modal="true"
           aria-labelledby="edit-listing-title"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setEditingItem(null);
+            if (e.target === e.currentTarget) closeEditModal();
           }}
         >
           <div className="modal-sheet">
@@ -762,7 +880,7 @@ export default function ProviderPage() {
               <button
                 type="button"
                 className="icon-btn"
-                onClick={() => setEditingItem(null)}
+                onClick={closeEditModal}
                 aria-label="Close edit modal"
               >
                 <X size={20} aria-hidden="true" />
@@ -830,7 +948,7 @@ export default function ProviderPage() {
                     onChange={(e) => setEditUnit(e.target.value as QuantityUnit)}
                   >
                     <option value="kg">Kilograms (kg)</option>
-                    <option value="item">Per Item (items)</option>
+                    <option value="item" disabled={isLiveProvider}>Per Item (items)</option>
                   </select>
                 </div>
 
@@ -871,18 +989,16 @@ export default function ProviderPage() {
                 </div>
               )}
 
-              <div className="form-group">
-                <label htmlFor="edit-addr" className="form-label">
-                  Pickup Address
-                </label>
-                <input
-                  id="edit-addr"
-                  type="text"
-                  className="form-control"
-                  value={editAddress}
-                  onChange={(e) => setEditAddress(e.target.value)}
-                />
-              </div>
+              <LocationPicker
+                address={editAddress}
+                latitude={editLatitude}
+                longitude={editLongitude}
+                onAddressChange={setEditAddress}
+                onLocationChange={(latitude, longitude) => {
+                  setEditLatitude(latitude);
+                  setEditLongitude(longitude);
+                }}
+              />
 
               <div className="form-group">
                 <label htmlFor="edit-allergens" className="form-label">
@@ -904,7 +1020,7 @@ export default function ProviderPage() {
                 <input
                   id="edit-photo"
                   type="file"
-                  accept="image/*"
+                  accept="image/jpeg,image/png,image/webp"
                   capture="environment"
                   className="form-control"
                   onChange={handleEditPhotoUpload}
@@ -924,7 +1040,11 @@ export default function ProviderPage() {
                       type="button"
                       className="btn btn-secondary btn-sm"
                       style={{ alignSelf: "flex-start" }}
-                      onClick={() => setEditImageUrl("")}
+                      onClick={() => {
+                        if (editPhoto) URL.revokeObjectURL(editPhoto.previewUrl);
+                        setEditPhoto(null);
+                        setEditImageUrl("");
+                      }}
                     >
                       Remove Photo
                     </button>
@@ -941,7 +1061,7 @@ export default function ProviderPage() {
                 <button
                   type="button"
                   className="btn btn-secondary"
-                  onClick={() => setEditingItem(null)}
+                  onClick={closeEditModal}
                 >
                   Cancel
                 </button>

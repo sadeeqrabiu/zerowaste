@@ -5,14 +5,24 @@
 
 # next.js
 /.next/
+/.next-dev/
 /out/
 
 # build & misc
 /build
+/.vercel/
 .DS_Store
 *.pem
 npm-debug.log*
-.env*.local
+.env
+.env.*
+!.env.example
 *.tsbuildinfo
 next-env.d.ts
 zero-waste-exchange-share.zip
+
+# Local OCI credentials and demo-only data
+/.oci/
+/api.txt
+/database/seeds/
+/demo-accounts.md
