@@ -42,8 +42,17 @@ async function forward(req: NextRequest, ctx: { params: Promise<{ path: string[]
   const hasBody = req.method !== "GET" && req.method !== "HEAD";
   const body = hasBody ? await req.text() : undefined;
 
-  // Autonomous DB sometimes drops the connection; GETs are safe to retry once.
-  const attempts = req.method === "GET" ? 2 : 1;
+  // Oracle sometimes takes longer than Node's 10s connect limit, or drops a
+  // connection. A request that never connected never reached Oracle, so it is
+  // safe to retry for any method; other failures are only retried for GETs.
+  const CONNECT_ERRORS = new Set([
+    "UND_ERR_CONNECT_TIMEOUT",
+    "ECONNREFUSED",
+    "ENOTFOUND",
+    "EAI_AGAIN",
+    "ENETUNREACH",
+  ]);
+  const MAX_ATTEMPTS = 3;
   const send = async (attempt: number): Promise<Response> => {
     try {
       return await fetch(target, {
@@ -55,10 +64,15 @@ async function forward(req: NextRequest, ctx: { params: Promise<{ path: string[]
         signal: AbortSignal.timeout(25_000),
       });
     } catch (err) {
-      const cause = err instanceof Error ? (err.cause as { code?: string } | undefined)?.code ?? err.message : err;
-      console.error(`[zwe-proxy] ${req.method} ${path.join("/")} failed (attempt ${attempt}): ${cause}`);
-      if (attempt < attempts && !(err instanceof Error && err.name === "TimeoutError")) {
-        await new Promise((r) => setTimeout(r, 400));
+      const code =
+        err instanceof Error
+          ? (err.cause as { code?: string } | undefined)?.code ?? err.name
+          : String(err);
+      console.error(`[zwe-proxy] ${req.method} ${path.join("/")} failed (attempt ${attempt}): ${code}`);
+      const retryable =
+        code !== "TimeoutError" && (CONNECT_ERRORS.has(code) || req.method === "GET");
+      if (retryable && attempt < MAX_ATTEMPTS) {
+        await new Promise((r) => setTimeout(r, 500 * attempt));
         return send(attempt + 1);
       }
       throw err;
